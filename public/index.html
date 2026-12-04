@@ -44,7 +44,6 @@
 
   <!-- Main Studio Grid -->
   <div class="st-workspace">
-    <!-- Left Column: Editor Steps -->
     <form id="studioForm" class="st-form-col">
       <!-- Quick Role Preset Picker -->
       <section class="st-card" style="padding:18px 22px;">
@@ -93,7 +92,7 @@
           </div>
           <div class="st-field">
             <label for="celebrationDate">📅 日期</label>
-            <input id="celebrationDate" type="text" class="st-input" placeholder="例如：2026.12.03" />
+            <input id="celebrationDate" type="text" class="st-input" placeholder="例如：2026.01.01" />
           </div>
           <div class="st-field">
             <label for="headline">✨ 主標題</label>
@@ -255,35 +254,6 @@
       </section>
     </form>
 
-    <!-- Right Column: Sticky Live Mobile Mockup Preview -->
-    <aside class="st-preview-col">
-      <div class="st-phone-frame">
-        <div class="st-phone-topbar">
-          <span>📱 即時預覽</span>
-          <label style="cursor:pointer;display:flex;align-items:center;gap:4px;">
-            <input type="checkbox" id="skipEnvelopeToggle" checked />
-            <span>直接看內頁</span>
-          </label>
-        </div>
-        <div id="livePreviewViewport" class="st-phone-viewport"></div>
-      </div>
-    </aside>
-  </div>
-
-  <!-- Mobile Floating Preview Button -->
-  <button type="button" id="mobilePreviewFab" class="st-btn st-btn-primary st-mobile-preview-fab">
-    📱 預覽卡片
-  </button>
-
-  <!-- Mobile Preview Modal -->
-  <div id="mobilePreviewModal" class="st-modal-overlay" style="display:none;">
-    <div style="width:100%;max-width:430px;height:88dvh;background:#fbf6ee;border-radius:26px;overflow:hidden;display:flex;flex-direction:column;">
-      <div style="padding:10px 16px;background:#2b221e;color:#fff;display:flex;justify-content:space-between;align-items:center;font-size:13px;">
-        <span>📱 生日卡片預覽</span>
-        <button type="button" id="closeMobilePreviewBtn" class="st-btn" style="padding:4px 12px;font-size:12px;">返回編輯 ✕</button>
-      </div>
-      <div id="mobilePreviewViewport" style="flex:1;overflow-y:auto;"></div>
-    </div>
   </div>
 
   <!-- Publish Success Modal -->

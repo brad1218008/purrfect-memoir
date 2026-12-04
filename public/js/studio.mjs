@@ -1,5 +1,4 @@
 import { THEMES } from "./themes.mjs";
-import { mountBirthdayCard } from "./card-engine.mjs";
 import { createMusicBox } from "./audio-box.mjs";
 import { PRESET_ROLES, buildPresetPayload, getTodayDateParts } from "./presets.mjs";
 
@@ -14,9 +13,6 @@ const state = {
 
 const studioAudio = createMusicBox();
 let audioPreviewPlaying = false;
-let previewInstance = null;
-let mobilePreviewInstance = null;
-let previewDebounce = null;
 
 // Compress large photos client-side to Retina 1600px JPEG for snappy mobile loading
 async function optimizeImageFile(file) {
@@ -180,41 +176,6 @@ function collectDraftPayload() {
   };
 }
 
-let previewUnlocks = { candle: false, polaroid: false, video: false, letter: false, gift: false };
-
-function refreshLivePreview({ resetScroll = false } = {}) {
-  const viewport = document.getElementById("livePreviewViewport");
-  if (!viewport) return;
-  const prevScroll = resetScroll ? 0 : viewport.scrollTop;
-  const skipEnvelope = document.getElementById("skipEnvelopeToggle")?.checked ?? true;
-  if (previewInstance) previewInstance.destroy();
-  previewInstance = mountBirthdayCard(
-    viewport,
-    {
-      slug: "",
-      payload: collectDraftPayload(),
-      expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
-      isPermanent: false
-    },
-    {
-      embedded: true,
-      skipEnvelope,
-      initialUnlocks: previewUnlocks,
-      onUnlockProgress: (nextUnlocks) => {
-        previewUnlocks = nextUnlocks;
-      }
-    }
-  );
-  if (prevScroll > 0) {
-    viewport.scrollTop = prevScroll;
-  }
-}
-
-function schedulePreviewRefresh() {
-  clearTimeout(previewDebounce);
-  previewDebounce = setTimeout(refreshLivePreview, 240);
-}
-
 // 0. Quick Role Preset Bar (老婆 / 老公 / 爸爸 / 媽媽 / 朋友)
 function renderPresetRoleBar() {
   const bar = document.getElementById("presetRoleBar");
@@ -264,8 +225,6 @@ function applyPresetRole(roleId, { announce = false } = {}) {
   renderPresetRoleBar();
   renderThemePicker();
   renderVouchers();
-  previewUnlocks = { candle: false, polaroid: false, video: false, letter: false, gift: false };
-  refreshLivePreview({ resetScroll: true });
 
   if (announce) {
     const roleObj = PRESET_ROLES.find((r) => r.id === presetId);
@@ -295,7 +254,6 @@ function renderThemePicker() {
     btn.addEventListener("click", () => {
       state.themeId = t.id;
       renderThemePicker();
-      refreshLivePreview();
     });
     grid.appendChild(btn);
   });
@@ -329,24 +287,20 @@ function renderPhotoList() {
 
     row.querySelector(".photo-cap-input").addEventListener("input", (e) => {
       p.caption = e.target.value;
-      schedulePreviewRefresh();
     });
     row.querySelector(".photo-date-input").addEventListener("input", (e) => {
       p.dateTag = e.target.value;
-      schedulePreviewRefresh();
     });
     const upBtn = row.querySelector(".move-up");
     if (upBtn) {
       upBtn.addEventListener("click", () => {
         [state.photos[idx - 1], state.photos[idx]] = [state.photos[idx], state.photos[idx - 1]];
         renderPhotoList();
-        refreshLivePreview();
       });
     }
     row.querySelector(".remove-photo").addEventListener("click", () => {
       state.photos.splice(idx, 1);
       renderPhotoList();
-      refreshLivePreview();
     });
 
     listEl.appendChild(row);
@@ -372,7 +326,6 @@ async function handlePhotoFiles(fileList) {
     };
     state.photos.push(item);
     renderPhotoList();
-    refreshLivePreview();
 
     try {
       const optimized = isHeic ? rawFile : await optimizeImageFile(rawFile);
@@ -386,12 +339,10 @@ async function handlePhotoFiles(fileList) {
       }
       item.uploading = false;
       renderPhotoList();
-      refreshLivePreview();
     } catch (err) {
       alert(`照片上傳失敗：${err.message}`);
       state.photos = state.photos.filter((x) => x.uid !== item.uid);
       renderPhotoList();
-      refreshLivePreview();
     }
   }
 }
@@ -417,7 +368,6 @@ async function handleVideoFile(file) {
   progressWrap.style.display = "block";
   progressFill.style.width = "2%";
   statusLabel.textContent = `上傳中：${file.name}…`;
-  refreshLivePreview();
 
   try {
     const res = await uploadFileWithProgress(file, (pct) => {
@@ -435,7 +385,6 @@ async function handleVideoFile(file) {
     progressWrap.style.display = "none";
     statusLabel.textContent = "點擊上傳一段短片";
     alert(`影片上傳失敗：${err.message}`);
-    refreshLivePreview();
   }
 }
 
@@ -454,20 +403,16 @@ function renderVouchers() {
     `;
     row.querySelector(".v-icon").addEventListener("input", (e) => {
       v.icon = e.target.value;
-      schedulePreviewRefresh();
     });
     row.querySelector(".v-title").addEventListener("input", (e) => {
       v.title = e.target.value;
-      schedulePreviewRefresh();
     });
     row.querySelector(".v-note").addEventListener("input", (e) => {
       v.note = e.target.value;
-      schedulePreviewRefresh();
     });
     row.querySelector(".v-del").addEventListener("click", () => {
       state.vouchers.splice(idx, 1);
       renderVouchers();
-      refreshLivePreview();
     });
     container.appendChild(row);
   });
@@ -598,11 +543,6 @@ function initStudio() {
   renderPhotoList();
   applyPresetRole("wife", { announce: false });
 
-  // Live form listeners
-  document.getElementById("studioForm").addEventListener("input", schedulePreviewRefresh);
-  document.getElementById("studioForm").addEventListener("change", schedulePreviewRefresh);
-  document.getElementById("skipEnvelopeToggle")?.addEventListener("change", refreshLivePreview);
-
   // Audio preview button
   const previewMusicBtn = document.getElementById("previewMusicBtn");
   previewMusicBtn.addEventListener("click", () => {
@@ -646,7 +586,6 @@ function initStudio() {
     state.video = null;
     document.getElementById("videoPreviewBox").style.display = "none";
     document.getElementById("videoStatusLabel").textContent = "點擊上傳一段短片";
-    refreshLivePreview();
   });
 
   // Gift Image Input
@@ -658,7 +597,6 @@ function initStudio() {
     const localUrl = URL.createObjectURL(f);
     state.giftImage = { localUrl, stagingId: null, uploading: true };
     giftImgStatus.textContent = "圖片上傳中…";
-    refreshLivePreview();
     try {
       const opt = await optimizeImageFile(f);
       const up = await uploadFileWithProgress(opt);
@@ -681,7 +619,6 @@ function initStudio() {
         note: btn.dataset.note
       });
       renderVouchers();
-      refreshLivePreview();
     });
   });
 
@@ -689,32 +626,6 @@ function initStudio() {
     if (state.vouchers.length >= 6) return;
     state.vouchers.push({ icon: "🐾", title: "", note: "" });
     renderVouchers();
-  });
-
-  // Mobile Preview Modal
-  const mobFab = document.getElementById("mobilePreviewFab");
-  const mobModal = document.getElementById("mobilePreviewModal");
-  const mobViewport = document.getElementById("mobilePreviewViewport");
-  mobFab.addEventListener("click", () => {
-    mobModal.style.display = "flex";
-    if (mobilePreviewInstance) mobilePreviewInstance.destroy();
-    mobilePreviewInstance = mountBirthdayCard(
-      mobViewport,
-      {
-        slug: "",
-        payload: collectDraftPayload(),
-        expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
-        isPermanent: false
-      },
-      { embedded: true, skipEnvelope: false }
-    );
-  });
-  document.getElementById("closeMobilePreviewBtn").addEventListener("click", () => {
-    mobModal.style.display = "none";
-    if (mobilePreviewInstance) {
-      mobilePreviewInstance.destroy();
-      mobilePreviewInstance = null;
-    }
   });
 
   // Publish Submit

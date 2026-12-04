@@ -47,7 +47,7 @@ docker compose up -d --build
 
 打開 [Cloudflare Zero Trust Dashboard](https://one.dash.cloudflare.com/) → **Networks** → **Tunnels** → 選擇你小主機正在跑的 Tunnel → **Public Hostname** → **Add a public hostname**：
 
-- **Subdomain**：`card`（或 `gift`、`1207` 等你喜歡的名字）
+- **Subdomain**：`card`（或 `gift` 等你喜歡的名字）
 - **Domain**：選擇你的網域
 - **Service Type**：`HTTP`
 - **URL**：
@@ -67,8 +67,8 @@ docker compose up -d --build
 2. 點擊右側 **「🔍 測試 Nextcloud 連線」**，顯示 **「✅ WebDAV 連線正常」** 即代表串接成功！
 3. 上傳照片、影片、信件與禮物並產生連結後：
    - 公開連結預設會在小主機保留 **30 天**（到期自動清理公開檔案）。
-   - 當你在發佈視窗點擊 **「♾️ 立即蓋上永恆封蠟」**（或是 12/7 老婆在手機上輸入 `MEOW-1207` 解鎖永久封蠟）時，系統會**自動在你的 Nextcloud 建立專屬紀念資料夾**（例如 `/Birthday-Memoirs/2026-12-07-xxx-最親愛的老婆/`），裡面完整存好：
-     - `最親愛的老婆-生日時光膠囊-永久離線版.html`（點開就能完整播放動畫、音樂、照片與影片！）
+   - 當你在發佈視窗點擊 **「♾️ 立即蓋上永恆封蠟」**（或是壽星在手機上輸入你設定的永久保存密語解鎖）時，系統會**自動在你的 Nextcloud 建立專屬紀念資料夾**（例如 `/Birthday-Memoirs/2026-01-01-xxx-壽星稱呼/`），裡面完整存好：
+     - `壽星稱呼-生日時光膠囊-永久離線版.html`（點開就能完整播放動畫、音樂、照片與影片！）
      - `信件與禮物紀錄.txt`（在 Nextcloud App 內可直接閱讀的純文字信件與兌換券紀錄）
      - `photos/`（所有原始照片檔）
      - `video/`（原始高畫質生日影片檔）
@@ -78,9 +78,9 @@ docker compose up -d --build
 
 ## 🛡️（加分選配）用 Cloudflare Access 保護「製作工坊首頁」，只公開 `/c/*` 卡片頁！
 
-如果你目前只想讓**你自己**能製作卡片，而收到連結的人（老婆）不用登入就能直接看卡片：
+如果你目前只想讓**你自己**能製作卡片，而收到連結的壽星不用登入就能直接看卡片：
 1. 在 Cloudflare Zero Trust → **Access** → **Applications** 新增一個 Self-hosted App：
    - Application Domain：`card.yourdomain.com`（保護全站或首頁）
 2. 再新增一個 Bypass Application（或設定 Path 規則）：
    - 讓路徑 `/c/*`、`/api/cards/*`、`/media/*`、`/assets/*`、`/styles/*`、`/js/*` 設為 **Bypass (Everyone)**，而只針對根目錄製作頁或 `/api/uploads` 要求你的 Email OTP 驗證！
-   - （或者先不用設 Access，做完老婆的卡片後隨時想關就關，超彈性！）
+   - （或者先不用設 Access，做完卡片後隨時想關就關，超彈性！）

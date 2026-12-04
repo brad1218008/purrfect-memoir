@@ -58,7 +58,7 @@ function invokeHandler(handler, { method = "GET", url = "/", headers = {}, body 
 }
 
 test("QR Code generator builds valid versioned matrix with finder patterns", () => {
-  const { size, modules } = generateQrMatrix("https://example.com/c/wife-1207");
+  const { size, modules } = generateQrMatrix("https://example.com/c/test-card");
   assert.ok(size >= 25);
   assert.equal(modules[0][0], 1);
   assert.equal(modules[0][6], 1);
@@ -113,14 +113,14 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
     url: "/api/cards",
     headers: { "Content-Type": "application/json" },
     body: {
-      preferredSlug: "wife-1207-love",
-      foreverCode: "LOVE-1207",
-      passcode: "1207",
+      preferredSlug: "test-card-love",
+      foreverCode: "LOVE-2468",
+      passcode: "2468",
       payload: {
         themeId: "cat-atelier",
         recipientName: "老婆大人",
-        senderName: "Brad",
-        celebrationDate: "2026.12.07",
+        senderName: "測試寄件人",
+        celebrationDate: "2026.01.01",
         headline: "祝最愛的老婆生日快樂",
         letterBody: "這是專屬於妳的生日信！",
         passcodeHint: "生日四碼",
@@ -134,22 +134,22 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
   });
   assert.equal(createRes.status, 201);
   const created = createRes.json();
-  assert.equal(created.slug, "wife-1207-love");
+  assert.equal(created.slug, "test-card-love");
   assert.equal(created.isPermanent, false);
-  assert.equal(created.foreverCode, "LOVE-1207");
+  assert.equal(created.foreverCode, "LOVE-2468");
   assert.ok(created.qrSvg.includes("<svg"));
   const daysDiff = (created.expiresAt - created.createdAt) / (24 * 60 * 60 * 1000);
   assert.equal(Math.round(daysDiff), 30);
 
   // 4. Passcode protection hides private letter until verified
-  const lockedRes = await invokeHandler(handler, { url: "/api/cards/wife-1207-love" });
+  const lockedRes = await invokeHandler(handler, { url: "/api/cards/test-card-love" });
   const lockedData = lockedRes.json();
   assert.equal(lockedData.requiresPasscode, true);
   assert.equal(lockedData.payload.letterBody, undefined);
 
   const badVerify = await invokeHandler(handler, {
     method: "POST",
-    url: "/api/cards/wife-1207-love/verify",
+    url: "/api/cards/test-card-love/verify",
     headers: { "Content-Type": "application/json" },
     body: { passcode: "0000" }
   });
@@ -157,9 +157,9 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
 
   const okVerify = await invokeHandler(handler, {
     method: "POST",
-    url: "/api/cards/wife-1207-love/verify",
+    url: "/api/cards/test-card-love/verify",
     headers: { "Content-Type": "application/json" },
-    body: { passcode: "1207" }
+    body: { passcode: "2468" }
   });
   assert.equal(okVerify.status, 200);
   const unlockedData = okVerify.json();
@@ -177,24 +177,24 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
   assert.equal(rangeRes.buffer.length, 1024);
 
   // 6. Dynamic Open Graph HTML injection on /c/:slug
-  const ogRes = await invokeHandler(handler, { url: "/c/wife-1207-love" });
+  const ogRes = await invokeHandler(handler, { url: "/c/test-card-love" });
   assert.equal(ogRes.status, 200);
   assert.ok(ogRes.text().includes("祝最愛的老婆生日快樂"));
 
   // 7. Unlock Permanent Seal via foreverCode
   const permRes = await invokeHandler(handler, {
     method: "POST",
-    url: "/api/cards/wife-1207-love/permanent",
+    url: "/api/cards/test-card-love/permanent",
     headers: { "Content-Type": "application/json" },
-    body: { foreverCode: "love-1207" }
+    body: { foreverCode: "love-2468" }
   });
   assert.equal(permRes.status, 200);
 
-  const afterPerm = (await invokeHandler(handler, { url: "/api/cards/wife-1207-love" })).json();
+  const afterPerm = (await invokeHandler(handler, { url: "/api/cards/test-card-love" })).json();
   assert.equal(afterPerm.isPermanent, true);
 
   // 8. Compile Offline Single-File Time Capsule HTML
-  const capRes = await invokeHandler(handler, { url: "/api/cards/wife-1207-love/capsule" });
+  const capRes = await invokeHandler(handler, { url: "/api/cards/test-card-love/capsule" });
   assert.equal(capRes.status, 200);
   const capHtml = capRes.text();
   assert.ok(capHtml.includes("永久時光膠囊珍藏版"));
@@ -204,7 +204,7 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
   // 9. Voucher redemption records timestamp and persists across card reloads
   const claimRes = await invokeHandler(handler, {
     method: "POST",
-    url: "/api/cards/wife-1207-love/claim",
+    url: "/api/cards/test-card-love/claim",
     headers: { "Content-Type": "application/json" },
     body: { voucherIndex: 0 }
   });
@@ -219,9 +219,9 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
   const reVerify = (
     await invokeHandler(handler, {
       method: "POST",
-      url: "/api/cards/wife-1207-love/verify",
+      url: "/api/cards/test-card-love/verify",
       headers: { "Content-Type": "application/json" },
-      body: { passcode: "1207" }
+      body: { passcode: "2468" }
     })
   ).json();
   assert.equal(reVerify.voucherClaims["0"].claimedAt, claimJson.claimedAt);
@@ -279,7 +279,7 @@ test("Chunked Cloudflare-safe video upload + Nextcloud WebDAV auto-archive on pe
     if (u.pathname.endsWith("/ocs/v2.php/cloud/user")) {
       return {
         status: 200,
-        text: () => JSON.stringify({ ocs: { data: { id: "brad_nc" } } })
+        text: () => JSON.stringify({ ocs: { data: { id: "tester_nc" } } })
       };
     }
     if (opts.method === "PROPFIND") {
@@ -297,9 +297,9 @@ test("Chunked Cloudflare-safe video upload + Nextcloud WebDAV auto-archive on pe
   const { handler } = createAppServer({
     dataDir: tmpDataDir,
     env: {
-      PUBLIC_BASE_URL: "https://card.bradhome.tw",
-      NEXTCLOUD_URL: "https://cloud.bradhome.tw",
-      NEXTCLOUD_USERNAME: "brad@example.com",
+      PUBLIC_BASE_URL: "https://card.example.com",
+      NEXTCLOUD_URL: "https://cloud.example.com",
+      NEXTCLOUD_USERNAME: "tester@example.com",
       NEXTCLOUD_APP_PASSWORD: "app-pass-1234",
       NEXTCLOUD_BASE_DIR: "/Birthday-Memoirs"
     },
@@ -310,18 +310,18 @@ test("Chunked Cloudflare-safe video upload + Nextcloud WebDAV auto-archive on pe
     fs.rmSync(tmpDataDir, { recursive: true, force: true });
   });
 
-  // 1. Test Nextcloud connection endpoint (resolves OCS user id 'brad_nc')
+  // 1. Test Nextcloud connection endpoint (resolves OCS user id 'tester_nc')
   const ncTestRes = await invokeHandler(handler, { method: "POST", url: "/api/nextcloud/test" });
   assert.equal(ncTestRes.status, 200);
   const ncTestData = ncTestRes.json();
   assert.equal(ncTestData.ok, true);
-  assert.equal(ncTestData.userId, "brad_nc");
+  assert.equal(ncTestData.userId, "tester_nc");
 
   // 2. Test 3-chunk video upload reassembly
   const part0 = Buffer.from("AAAA_CHUNK_0_");
   const part1 = Buffer.from("BBBB_CHUNK_1_");
   const part2 = Buffer.from("CCCC_CHUNK_2!");
-  const uploadId = "chunkedvid1207";
+  const uploadId = "chunkedvid001";
 
   for (const [idx, buf] of [[0, part0], [1, part1], [2, part2]]) {
     const r = await invokeHandler(handler, {
@@ -338,7 +338,7 @@ test("Chunked Cloudflare-safe video upload + Nextcloud WebDAV auto-archive on pe
     });
     assert.equal(r.status, 201);
     const j = r.json();
-    assert.equal(j.stagingId, "chunkedvid1207.mov");
+    assert.equal(j.stagingId, "chunkedvid001.mov");
     assert.equal(j.complete, idx === 2);
   }
 
@@ -348,38 +348,38 @@ test("Chunked Cloudflare-safe video upload + Nextcloud WebDAV auto-archive on pe
     url: "/api/cards",
     headers: { "Content-Type": "application/json" },
     body: {
-      preferredSlug: "my-love-1207",
-      foreverCode: "MEOW-1207",
+      preferredSlug: "my-love-test",
+      foreverCode: "MEOW-2468",
       payload: {
         themeId: "cat-atelier",
         recipientName: "親愛的老婆",
-        celebrationDate: "2026.12.07",
+        celebrationDate: "2026.01.01",
         letterBody: "永遠愛妳！",
-        video: { stagingId: "chunkedvid1207.mov", caption: "合體分段影片" }
+        video: { stagingId: "chunkedvid001.mov", caption: "合體分段影片" }
       }
     }
   });
   assert.equal(pubRes.status, 201);
   const pubData = pubRes.json();
-  assert.equal(pubData.shareUrl, "https://card.bradhome.tw/c/my-love-1207");
+  assert.equal(pubData.shareUrl, "https://card.example.com/c/my-love-test");
 
   // Verify reassembled video content matches exact concatenation
-  const cardData = (await invokeHandler(handler, { url: "/api/cards/my-love-1207" })).json();
+  const cardData = (await invokeHandler(handler, { url: "/api/cards/my-love-test" })).json();
   const fullVideoRes = await invokeHandler(handler, { url: cardData.payload.video.url });
   assert.equal(fullVideoRes.text(), "AAAA_CHUNK_0_BBBB_CHUNK_1_CCCC_CHUNK_2!");
 
   // 4. Trigger permanent seal -> automatically archives Capsule HTML + TXT + JSON + MOV to Nextcloud!
   const sealRes = await invokeHandler(handler, {
     method: "POST",
-    url: "/api/cards/my-love-1207/permanent",
+    url: "/api/cards/my-love-test/permanent",
     headers: { "Content-Type": "application/json" },
-    body: { foreverCode: "MEOW-1207" }
+    body: { foreverCode: "MEOW-2468" }
   });
   assert.equal(sealRes.status, 200);
   const sealJson = sealRes.json();
   assert.equal(sealJson.isPermanent, true);
   assert.equal(sealJson.nextcloud.archived, true);
-  assert.ok(sealJson.nextcloud.folderPath.startsWith("/Birthday-Memoirs/2026-12-07-my-love-1207-"));
+  assert.ok(sealJson.nextcloud.folderPath.startsWith("/Birthday-Memoirs/2026-01-01-my-love-test-"));
 
   const putPaths = webdavCalls.filter((c) => c.method === "PUT").map((c) => c.pathname);
   assert.ok(putPaths.some((p) => p.includes("生日時光膠囊-永久離線版.html")));
