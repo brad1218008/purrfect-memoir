@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>管理員後台數據中心 · 拾光貓語 Purrfect Memoir</title>
+  <link rel="stylesheet" href="/styles/admin.css?v=__ASSET_VER__" />
+</head>
+<body>
+  <!-- 1. Login Gate -->
+  <main id="loginView" class="ad-login-wrap" style="display:none;">
+    <form id="loginForm" class="ad-login-card">
+      <div style="font-size:38px;margin-bottom:8px;">🔐</div>
+      <h1 style="font-size:20px;margin:0 0 6px;">管理員後台登入</h1>
+      <p style="font-size:13px;color:var(--ad-muted);margin:0 0 20px;">
+        此頁面僅限管理員查看使用數據與卡片狀態
+      </p>
+      <input
+        id="adminPasswordInput"
+        type="password"
+        class="ad-input"
+        placeholder="請輸入管理員密碼 (ADMIN_PASSWORD)"
+        autocomplete="current-password"
+        required
+      />
+      <div id="loginErrorMsg" style="color:#c44536;font-size:12.5px;margin-top:8px;display:none;"></div>
+      <button type="submit" id="loginSubmitBtn" class="ad-btn ad-btn-primary" style="width:100%;margin-top:14px;padding:11px;">
+        登入查看後台數據
+      </button>
+    </form>
+  </main>
+
+  <!-- 2. Authenticated Admin Dashboard -->
+  <div id="dashboardView" style="display:none;">
+    <header class="ad-header">
+      <div class="ad-header-inner">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span style="font-size:22px;">🐾</span>
+          <div>
+            <div style="font-weight:800;font-size:16px;display:flex;align-items:center;gap:8px;">
+              <span>拾光貓語 · 後台使用數據</span>
+              <span class="ad-badge">ADMIN ONLY</span>
+            </div>
+            <div id="lastUpdatedText" style="font-size:11.5px;color:var(--ad-muted);">載入中…</div>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="refreshStatsBtn" class="ad-btn">🔄 重新整理</button>
+          <a href="/" target="_blank" class="ad-btn">前往製卡工坊 ↗</a>
+          <button type="button" id="logoutBtn" class="ad-btn">登出</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="ad-container">
+      <!-- Row 1: Core KPI Cards -->
+      <section id="kpiGrid" class="ad-kpi-grid"></section>
+
+      <!-- Row 2: Engagement Funnel + 14-Day Trend -->
+      <section class="ad-grid-2">
+        <div class="ad-panel">
+          <h2 class="ad-panel-title">
+            <span>🎯 收禮互動體驗漏斗</span>
+            <span style="font-size:11.5px;font-weight:500;color:var(--ad-muted);">依實際卡片觸達統計</span>
+          </h2>
+          <p class="ad-panel-desc">觀察收禮人從點開連結、拆信封、吹蠟燭、讀信到拆禮兌換的完整參與率</p>
+          <div id="funnelContainer" class="ad-funnel-list"></div>
+        </div>
+
+        <div class="ad-panel">
+          <h2 class="ad-panel-title">
+            <span>📈 近 14 天每日活動趨勢</span>
+            <span style="font-size:11.5px;font-weight:500;color:var(--ad-muted);">
+              <span style="color:var(--ad-accent);">■</span> 瀏覽與互動
+              <span style="color:var(--ad-gold);margin-left:8px;">■</span> 新建卡片
+            </span>
+          </h2>
+          <p class="ad-panel-desc">過去兩週每天的新增卡片數與收禮端開啟互動量</p>
+          <div id="trendChartContainer" class="ad-trend-chart"></div>
+        </div>
+      </section>
+
+      <!-- Row 3: Preference & Device Breakdowns -->
+      <section class="ad-grid-4">
+        <div class="ad-panel">
+          <h3 class="ad-panel-title">🎨 主題風格偏好</h3>
+          <div id="themeDistList" class="ad-dist-list" style="margin-top:12px;"></div>
+        </div>
+        <div class="ad-panel">
+          <h3 class="ad-panel-title">💌 角色範本統計</h3>
+          <div id="presetDistList" class="ad-dist-list" style="margin-top:12px;"></div>
+        </div>
+        <div class="ad-panel">
+          <h3 class="ad-panel-title">🎁 拆禮 ＆ 配樂方式</h3>
+          <div id="giftMusicDistList" class="ad-dist-list" style="margin-top:12px;"></div>
+        </div>
+        <div class="ad-panel">
+          <h3 class="ad-panel-title">📱 近 30 天裝置分佈</h3>
+          <div id="deviceDistList" class="ad-dist-list" style="margin-top:12px;"></div>
+        </div>
+      </section>
+
+      <!-- Row 4: Cards Management & Voucher Redemption Table -->
+      <section class="ad-panel">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+          <div>
+            <h2 class="ad-panel-title" style="margin:0;">🗂️ 已建立卡片明細 ＆ 兌換券紀錄</h2>
+            <div style="font-size:12px;color:var(--ad-muted);margin-top:3px;">可查看每張卡的互動進度、已兌換券明細，或管理永久保存與刪除測試卡</div>
+          </div>
+          <input
+            id="cardSearchInput"
+            type="search"
+            class="ad-input"
+            placeholder="搜尋收件人、署名或代號…"
+            style="max-width:260px;padding:8px 12px;"
+          />
+        </div>
+
+        <div class="ad-table-wrap">
+          <table class="ad-table">
+            <thead>
+              <tr>
+                <th>卡片／收件人</th>
+                <th>主題 ＆ 媒體</th>
+                <th>瀏覽數</th>
+                <th>收禮互動進度</th>
+                <th>兌換券紀錄</th>
+                <th>保存期限</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="cardsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Row 5: Live Activity Feed + Private System/Nextcloud Status -->
+      <section class="ad-grid-2">
+        <div class="ad-panel">
+          <h2 class="ad-panel-title">⚡ 最新即時互動紀錄</h2>
+          <p class="ad-panel-desc">最近 25 筆卡片建立、開信、吹蠟燭、拆禮與兌換動態</p>
+          <div id="recentActivityFeed" class="ad-feed-list"></div>
+        </div>
+
+        <div class="ad-panel">
+          <h2 class="ad-panel-title">☁️ 系統儲存 ＆ Nextcloud 備份檢測</h2>
+          <p class="ad-panel-desc">僅管理員可見的磁碟狀態與私有雲 WebDAV 連線測試</p>
+          <div id="systemHealthBox" class="ad-dist-list"></div>
+          <div style="margin-top:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <button type="button" id="adminTestNcBtn" class="ad-btn">🔍 測試 Nextcloud 連線</button>
+            <span id="adminNcResultText" style="font-size:12.5px;color:var(--ad-muted);"></span>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/js/admin.mjs?v=__ASSET_VER__"></script>
+</body>
+</html>

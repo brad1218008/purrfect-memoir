@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>__OG_TITLE__</title>
+  <meta name="description" content="__OG_DESC__" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="__OG_TITLE__" />
+  <meta property="og:description" content="__OG_DESC__" />
+  <meta property="og:image" content="__OG_IMAGE__" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles/card.css?v=__ASSET_VER__" />
+  <script type="importmap">
+    {
+      "imports": {
+        "/js/card-engine.mjs": "/js/card-engine.mjs?v=__ASSET_VER__",
+        "/js/themes.mjs": "/js/themes.mjs?v=__ASSET_VER__",
+        "/js/audio-box.mjs": "/js/audio-box.mjs?v=__ASSET_VER__",
+        "/js/poster-export.mjs": "/js/poster-export.mjs?v=__ASSET_VER__"
+      }
+    }
+  </script>
+  <style>
+    html, body { margin: 0; padding: 0; min-height: 100%; background: #fbf6ee; }
+    .pm-state-screen {
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+      text-align: center;
+      font-family: "Noto Serif TC", "PingFang TC", serif;
+      color: #3a2d27;
+      background: #fbf6ee;
+    }
+    .pm-state-card {
+      max-width: 420px;
+      background: #fffdf9;
+      border: 1px solid #e6d9c7;
+      border-radius: 24px;
+      padding: 34px 26px;
+      box-shadow: 0 16px 40px rgba(34, 22, 14, 0.08);
+    }
+    .pm-home-link {
+      display: inline-block;
+      margin-top: 18px;
+      padding: 10px 20px;
+      border-radius: 999px;
+      background: #d96b4b;
+      color: #fff;
+      text-decoration: none;
+      font-family: "PingFang TC", sans-serif;
+      font-size: 14px;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="pm-state-screen">
+      <div style="font-size:15px;color:#7d6b60;">🐾 正在準備專屬生日驚喜…</div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { mountBirthdayCard } from "/js/card-engine.mjs";
+
+    const app = document.getElementById("app");
+    const parts = window.location.pathname.split("/").filter(Boolean);
+    const slug = decodeURIComponent(parts[parts.length - 1] || "");
+    const search = window.location.search || "";
+
+    async function boot() {
+      const res = await fetch(`/api/cards/${encodeURIComponent(slug)}${search}`, {
+        cache: "no-store"
+      });
+      if (res.status === 410) {
+        app.innerHTML = `
+          <div class="pm-state-screen">
+            <div class="pm-state-card">
+              <div style="font-size:40px;margin-bottom:10px;">⏳</div>
+              <h1 style="font-size:21px;margin:0 0 10px;">這張卡片已超過 30 天保存期限</h1>
+              <p style="font-size:14px;line-height:1.7;color:#7d6b60;font-family:'PingFang TC',sans-serif;">
+                若有下載「離線收藏檔 (.html)」，直接點開檔案即可重溫。
+              </p>
+              <a class="pm-home-link" href="/">製作新的生日卡 ✨</a>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (!res.ok) {
+        app.innerHTML = `
+          <div class="pm-state-screen">
+            <div class="pm-state-card">
+              <div style="font-size:40px;margin-bottom:10px;">🐾</div>
+              <h1 style="font-size:21px;margin:0 0 10px;">找不到這張生日卡片</h1>
+              <p style="font-size:14px;line-height:1.7;color:#7d6b60;font-family:'PingFang TC',sans-serif;">
+                請確認網址是否完整，或返回工坊製作新卡片。
+              </p>
+              <a class="pm-home-link" href="/">返回卡片工坊</a>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      let cardRecord = await res.json();
+      if (cardRecord.payload?.headline) {
+        document.title = cardRecord.payload.headline;
+      }
+
+      mountBirthdayCard(app, cardRecord, {
+        onVerifyPasscode: async (code) => {
+          const vRes = await fetch(`/api/cards/${encodeURIComponent(slug)}/verify`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ passcode: code })
+          });
+          if (!vRes.ok) return false;
+          const unlocked = await vRes.json();
+          cardRecord.payload = unlocked.payload;
+          cardRecord.voucherClaims = unlocked.voucherClaims || {};
+          cardRecord.passcodeUnlocked = true;
+          mountBirthdayCard(app, cardRecord, {
+            skipEnvelope: true,
+            onUnlockPermanent: unlockPermanentHandler,
+            onClaimGift: claimGiftHandler,
+            onRedeemVoucher: redeemVoucherHandler,
+            onTrackEvent: trackEventHandler
+          });
+          return true;
+        },
+        onUnlockPermanent: unlockPermanentHandler,
+        onClaimGift: claimGiftHandler,
+        onRedeemVoucher: redeemVoucherHandler,
+        onTrackEvent: trackEventHandler
+      });
+    }
+
+    function trackEventHandler(eventType, meta) {
+      const url = `/api/cards/${encodeURIComponent(slug)}/events`;
+      const payloadStr = JSON.stringify({ eventType, meta });
+      if (navigator.sendBeacon) {
+        const blob = new Blob([payloadStr], { type: "application/json" });
+        navigator.sendBeacon(url, blob);
+      } else {
+        fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payloadStr,
+          keepalive: true
+        }).catch(() => {});
+      }
+    }
+
+    async function unlockPermanentHandler(code) {
+      const pRes = await fetch(`/api/cards/${encodeURIComponent(slug)}/permanent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ foreverCode: code })
+      });
+      if (!pRes.ok) return { ok: false };
+      await pRes.json().catch(() => ({}));
+      return { ok: true };
+    }
+
+    async function claimGiftHandler() {
+      fetch(`/api/cards/${encodeURIComponent(slug)}/claim`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      }).catch(() => {});
+    }
+
+    async function redeemVoucherHandler(voucherIndex) {
+      const rRes = await fetch(`/api/cards/${encodeURIComponent(slug)}/claim`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voucherIndex })
+      });
+      if (!rRes.ok) throw new Error("兌換失敗");
+      return rRes.json();
+    }
+
+    boot();
+  </script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+services:
+  purrfect-memoir:
+    build: ../..
+    container_name: purrfect-memoir
+    ports:
+      - "3513:3210"
+    env_file:
+      - path: ./.env
+        required: true
+    environment:
+      - NODE_ENV=production
+      - PORT=3210
+      - DATA_DIR=/app/data
+      - TZ=Asia/Taipei
+    volumes:
+      - ./data:/app/data
+    networks:
+      - main_network
+    restart: unless-stopped
+
+networks:
+  main_network:
+    external: true

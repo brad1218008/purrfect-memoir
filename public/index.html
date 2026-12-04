@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>拾光貓語 Purrfect Memoir · 生日卡片工坊</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles/card.css?v=__ASSET_VER__" />
+  <link rel="stylesheet" href="/styles/studio.css?v=__ASSET_VER__" />
+  <script type="importmap">
+    {
+      "imports": {
+        "/js/studio.mjs": "/js/studio.mjs?v=__ASSET_VER__",
+        "/js/card-engine.mjs": "/js/card-engine.mjs?v=__ASSET_VER__",
+        "/js/themes.mjs": "/js/themes.mjs?v=__ASSET_VER__",
+        "/js/audio-box.mjs": "/js/audio-box.mjs?v=__ASSET_VER__",
+        "/js/poster-export.mjs": "/js/poster-export.mjs?v=__ASSET_VER__",
+        "/js/presets.mjs": "/js/presets.mjs?v=__ASSET_VER__"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Sticky Studio Header -->
+  <header class="st-header">
+    <div class="st-header-inner">
+      <div class="st-brand">
+        <div class="st-brand-logo">
+          <img src="/assets/themes/our-two-cats/seal.jpg" alt="Purrfect Memoir" />
+        </div>
+        <div>
+          <div class="st-brand-title">拾光貓語 · Purrfect Memoir</div>
+          <div class="st-brand-sub">專屬互動生日卡片製作</div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a href="/c/demo" target="_blank" class="st-btn st-btn-primary">🎂 觀看成品範例 ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Studio Grid -->
+  <div class="st-workspace">
+    <!-- Left Column: Editor Steps -->
+    <form id="studioForm" class="st-form-col">
+      <!-- Quick Role Preset Picker -->
+      <section class="st-card" style="padding:18px 22px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <div style="font-weight:700;font-size:15px;">✨ 快速填入範本</div>
+          <span id="presetAppliedHint" style="font-size:12px;color:var(--st-accent);font-weight:600;">點選對象即可一鍵帶入內容</span>
+        </div>
+        <div id="presetRoleBar" class="st-preset-bar"></div>
+      </section>
+
+      <!-- STEP 1: Theme & Music -->
+      <section class="st-card">
+        <span class="st-step-badge">STEP 1 · 主題與音樂</span>
+        <h2 class="st-card-title">選擇卡片風格</h2>
+
+        <div id="themePickerGrid" class="st-theme-grid" style="margin-top:12px;"></div>
+
+        <div class="st-grid-2" style="margin-top:16px;align-items:end;">
+          <div class="st-field">
+            <label for="musicStyle">🎵 背景配樂</label>
+            <select id="musicStyle" class="st-select">
+              <option value="music-box">暖陽八音盒 · 生日快樂慢板</option>
+              <option value="starlight-waltz">星光水晶琴 · 溫柔圓舞曲</option>
+              <option value="silent">靜音 · 不播放音樂</option>
+            </select>
+          </div>
+          <div>
+            <button type="button" id="previewMusicBtn" class="st-btn" style="width:100%;">🎧 試聽音樂</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 2: Recipient & Candle Wish -->
+      <section class="st-card">
+        <span class="st-step-badge">STEP 2 · 封面與蠟燭祝福</span>
+        <h2 class="st-card-title">填寫稱呼與許願祝福</h2>
+
+        <div class="st-grid-2" style="margin-top:12px;">
+          <div class="st-field">
+            <label for="recipientName">💌 壽星稱呼（To:）</label>
+            <input id="recipientName" type="text" class="st-input" placeholder="例如：最親愛的老婆 / 老爸" required />
+          </div>
+          <div class="st-field">
+            <label for="senderName">✒️ 你的署名</label>
+            <input id="senderName" type="text" class="st-input" placeholder="例如：永遠愛你的人" />
+          </div>
+          <div class="st-field">
+            <label for="celebrationDate">📅 日期</label>
+            <input id="celebrationDate" type="text" class="st-input" placeholder="例如：2026.12.03" />
+          </div>
+          <div class="st-field">
+            <label for="headline">✨ 主標題</label>
+            <input id="headline" type="text" class="st-input" placeholder="例如：祝你生日快樂" />
+          </div>
+        </div>
+
+        <div class="st-field" style="margin-top:12px;">
+          <label for="subtitle">🌿 副標題</label>
+          <input id="subtitle" type="text" class="st-input" placeholder="一句溫暖的開場白" />
+        </div>
+
+        <div class="st-field" style="margin-top:12px;">
+          <label for="candleWishText">🕯️ 吹熄蠟燭後顯示的祝福</label>
+          <input id="candleWishText" type="text" class="st-input" placeholder="許願吹熄蠟燭時浮現的話" />
+        </div>
+      </section>
+
+      <!-- STEP 3: Photos & Video -->
+      <section class="st-card">
+        <span class="st-step-badge">STEP 3 · 照片與短片</span>
+        <h2 class="st-card-title">上傳回憶拍立得與影片（選填）</h2>
+
+        <!-- Photos Upload -->
+        <div class="st-field" style="margin-top:12px;">
+          <label>📸 拍立得照片（最多 12 張）</label>
+          <div id="photoDropzone" class="st-dropzone">
+            <input id="photoFileInput" type="file" accept="image/*,.heic,.heif" multiple style="display:none;" />
+            <div style="font-size:24px;margin-bottom:4px;">🖼️</div>
+            <div style="font-weight:600;font-size:14px;">點擊選取照片，或拖曳到這裡</div>
+          </div>
+          <div id="photoList" class="st-photo-list"></div>
+        </div>
+
+        <!-- Video Upload -->
+        <div class="st-field" style="margin-top:18px;">
+          <label>🎬 祝福短片（選填）</label>
+          <div id="videoDropzone" class="st-dropzone" style="border-style:dotted;">
+            <input id="videoFileInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/*" style="display:none;" />
+            <div style="font-size:24px;margin-bottom:4px;">🎞️</div>
+            <div id="videoStatusLabel" style="font-weight:600;font-size:14px;">點擊上傳一段短片</div>
+            <div id="videoProgressWrap" class="st-progress-bar" style="display:none;max-width:320px;margin:10px auto 0;">
+              <div id="videoProgressFill" class="st-progress-fill" style="width:0%;"></div>
+            </div>
+          </div>
+          <div id="videoPreviewBox" style="display:none;margin-top:10px;padding:12px;border-radius:14px;background:var(--st-input-bg);border:1px solid var(--st-border);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span id="videoFileName" style="font-size:13px;font-weight:600;">已上傳影片</span>
+              <button type="button" id="removeVideoBtn" class="st-btn" style="padding:4px 10px;font-size:12px;">移除 ✕</button>
+            </div>
+            <input id="videoCaption" type="text" class="st-input" placeholder="影片小註解（選填）" />
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 4: Heartfelt Letter -->
+      <section class="st-card">
+        <span class="st-step-badge">STEP 4 · 寫給對方的話</span>
+        <h2 class="st-card-title">寫下你的祝福信</h2>
+
+        <div class="st-field" style="margin-top:12px;">
+          <label for="letterBody">🖋️ 信件內容</label>
+          <textarea id="letterBody" class="st-textarea" placeholder="寫下想對壽星說的話…"></textarea>
+        </div>
+
+        <div class="st-field" style="margin-top:12px;">
+          <label for="letterPs">🐾 P.S. 悄悄話（選填）</label>
+          <input id="letterPs" type="text" class="st-input" placeholder="信末補充的一小句話" />
+        </div>
+      </section>
+
+      <!-- STEP 5: Interactive Gift & Love Vouchers -->
+      <section class="st-card">
+        <span class="st-step-badge">STEP 5 · 禮物與兌換券</span>
+        <h2 class="st-card-title">準備驚喜禮物（選填）</h2>
+
+        <div class="st-field" style="margin-top:12px;">
+          <label>✨ 拆禮物方式</label>
+          <div class="st-grid-2">
+            <label style="display:flex;align-items:center;gap:8px;padding:12px;border-radius:12px;border:1px solid var(--st-border);background:var(--st-input-bg);cursor:pointer;">
+              <input type="radio" name="giftRevealStyle" value="unbox" checked />
+              <span>🎀 <strong>連點拆禮盒</strong>（三段式拆包裝）</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;padding:12px;border-radius:12px;border:1px solid var(--st-border);background:var(--st-input-bg);cursor:pointer;">
+              <input type="radio" name="giftRevealStyle" value="scratch" />
+              <span>🐾 <strong>金箔刮刮樂</strong>（手指塗抹刮開）</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="st-grid-2" style="margin-top:14px;">
+          <div class="st-field">
+            <label for="giftTitle">🎁 主禮物名稱</label>
+            <input id="giftTitle" type="text" class="st-input" placeholder="例如：慶生大餐 ＆ 神秘禮物" />
+          </div>
+          <div class="st-field">
+            <label for="giftClue">🔍 禮物線索或連結（選填）</label>
+            <input id="giftClue" type="text" class="st-input" placeholder="藏寶位置提示，或網址 https://..." />
+          </div>
+        </div>
+
+        <div class="st-field" style="margin-top:12px;">
+          <label for="giftDesc">💝 禮物說明</label>
+          <input id="giftDesc" type="text" class="st-input" placeholder="簡單介紹這份心意" />
+        </div>
+
+        <div class="st-field" style="margin-top:12px;">
+          <label>🖼️ 禮物圖片（選填）</label>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <input id="giftImageInput" type="file" accept="image/*,.heic,.heif" class="st-input" style="max-width:300px;" />
+            <span id="giftImageStatus" style="font-size:12px;color:var(--st-muted);">未選取（預設使用禮盒插畫）</span>
+          </div>
+        </div>
+
+        <!-- Vouchers -->
+        <div class="st-field" style="margin-top:18px;">
+          <label>🎟️ 專屬兌換券（對方按下確認後會自動記錄兌換時間）</label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+            <button type="button" class="st-btn preset-voucher-btn" data-icon="💆" data-title="肩頸按摩 30 分鐘券" data-note="隨時喊累立即生效">+ 按摩券</button>
+            <button type="button" class="st-btn preset-voucher-btn" data-icon="🍰" data-title="任選大餐／甜點請客券" data-note="壽星想吃什麼我買單">+ 大餐請客券</button>
+            <button type="button" class="st-btn preset-voucher-btn" data-icon="🧹" data-title="家事全免一日休假券" data-note="今天只負責開心休息">+ 家事休假券</button>
+            <button type="button" class="st-btn preset-voucher-btn" data-icon="✈️" data-title="週末小旅行指定券" data-note="想去哪裡說走就走">+ 小旅行券</button>
+          </div>
+          <div id="voucherList" style="display:flex;flex-direction:column;gap:8px;"></div>
+          <button type="button" id="addCustomVoucherBtn" class="st-btn" style="align-self:flex-start;margin-top:6px;">＋ 新增自訂兌換券</button>
+        </div>
+      </section>
+
+      <!-- STEP 6: Link & Publish -->
+      <section class="st-card">
+        <span class="st-step-badge">STEP 6 · 發佈與分享</span>
+        <h2 class="st-card-title">產生卡片連結</h2>
+        <p class="st-card-desc">連結預設保留 30 天，發佈後可一鍵設為永久保存或下載收藏。</p>
+
+        <div class="st-grid-2">
+          <div class="st-field">
+            <label for="preferredSlug">🔗 自訂網址代號（選填）</label>
+            <input id="preferredSlug" type="text" class="st-input" placeholder="留空自動產生" />
+          </div>
+          <div class="st-field">
+            <label for="foreverCode">♾️ 永久保存密語（選填）</label>
+            <input id="foreverCode" type="text" class="st-input" placeholder="例如：LOVE-2026" />
+          </div>
+          <div class="st-field">
+            <label for="passcode">🔒 開信密碼（選填）</label>
+            <input id="passcode" type="text" class="st-input" placeholder="留空則免密碼直接開" />
+          </div>
+          <div class="st-field">
+            <label for="passcodeHint">💡 密碼提示（選填）</label>
+            <input id="passcodeHint" type="text" class="st-input" placeholder="有設密碼時顯示" />
+          </div>
+        </div>
+
+        <div style="margin-top:20px;">
+          <button type="submit" id="publishBtn" class="st-btn st-btn-primary" style="width:100%;padding:15px 24px;font-size:16px;">
+            🎂 產生生日卡片連結 ＆ QR Code
+          </button>
+        </div>
+      </section>
+    </form>
+
+    <!-- Right Column: Sticky Live Mobile Mockup Preview -->
+    <aside class="st-preview-col">
+      <div class="st-phone-frame">
+        <div class="st-phone-topbar">
+          <span>📱 即時預覽</span>
+          <label style="cursor:pointer;display:flex;align-items:center;gap:4px;">
+            <input type="checkbox" id="skipEnvelopeToggle" checked />
+            <span>直接看內頁</span>
+          </label>
+        </div>
+        <div id="livePreviewViewport" class="st-phone-viewport"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Mobile Floating Preview Button -->
+  <button type="button" id="mobilePreviewFab" class="st-btn st-btn-primary st-mobile-preview-fab">
+    📱 預覽卡片
+  </button>
+
+  <!-- Mobile Preview Modal -->
+  <div id="mobilePreviewModal" class="st-modal-overlay" style="display:none;">
+    <div style="width:100%;max-width:430px;height:88dvh;background:#fbf6ee;border-radius:26px;overflow:hidden;display:flex;flex-direction:column;">
+      <div style="padding:10px 16px;background:#2b221e;color:#fff;display:flex;justify-content:space-between;align-items:center;font-size:13px;">
+        <span>📱 生日卡片預覽</span>
+        <button type="button" id="closeMobilePreviewBtn" class="st-btn" style="padding:4px 12px;font-size:12px;">返回編輯 ✕</button>
+      </div>
+      <div id="mobilePreviewViewport" style="flex:1;overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <!-- Publish Success Modal -->
+  <div id="publishModal" class="st-modal-overlay" style="display:none;">
+    <div class="st-modal-card" id="publishModalContent"></div>
+  </div>
+
+  <script type="module" src="/js/studio.mjs?v=__ASSET_VER__"></script>
+</body>
+</html>

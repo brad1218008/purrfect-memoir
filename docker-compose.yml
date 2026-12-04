@@ -1,0 +1,28 @@
+services:
+  purrfect-memoir:
+    build: .
+    container_name: purrfect-memoir
+    ports:
+      - "${PORT:-3210}:3210"
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      - NODE_ENV=production
+      - PORT=3210
+      - DATA_DIR=/app/data
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+
+  # （選用）如果你的小主機上還沒有現成的 cloudflared，可透過 `docker compose --profile tunnel up -d` 一併啟動
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: purrfect-memoir-tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - purrfect-memoir

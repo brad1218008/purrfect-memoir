@@ -1,0 +1,893 @@
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createCardStore } from "./db.mjs";
+import { renderBoutiqueQrSvg } from "./qrcode.mjs";
+import { compileOfflineCapsuleHtml } from "./capsule.mjs";
+import { ensureDemoCard, isDemoSlug, buildDynamicDemoCard } from "./demo-seed.mjs";
+import { createNextcloudArchiver } from "./nextcloud.mjs";
+import { createAdminAuth } from "./admin-auth.mjs";
+import { getTheme } from "../public/js/themes.mjs";
+import { getTodayDateParts } from "../public/js/presets.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, "..");
+const ENV_PATH = path.join(ROOT_DIR, ".env");
+if (fs.existsSync(ENV_PATH) && typeof process.loadEnvFile === "function") {
+  try {
+    process.loadEnvFile(ENV_PATH);
+  } catch (_) {}
+}
+const PUBLIC_DIR = path.join(ROOT_DIR, "public");
+const DATA_DIR = process.env.DATA_DIR || path.join(ROOT_DIR, "data");
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
+  ".ico": "image/x-icon"
+};
+
+const ALLOWED_MEDIA_EXTS = new Set([
+  ".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif",
+  ".mp4", ".m4v", ".mov", ".webm"
+]);
+
+function tryConvertHeicToJpeg(heicPath) {
+  const jpgPath = heicPath.replace(/\.(heic|heif)$/i, ".jpg");
+  try {
+    execFileSync("heif-convert", ["-q", "88", heicPath, jpgPath], { stdio: "ignore" });
+    if (fs.existsSync(jpgPath)) {
+      fs.rmSync(heicPath, { force: true });
+      return jpgPath;
+    }
+  } catch (_) {}
+  try {
+    execFileSync("sips", ["-s", "format", "jpeg", "-Z", "1800", heicPath, "--out", jpgPath], { stdio: "ignore" });
+    if (fs.existsSync(jpgPath)) {
+      fs.rmSync(heicPath, { force: true });
+      return jpgPath;
+    }
+  } catch (_) {}
+  return heicPath;
+}
+
+const MAX_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB max total per media file (supports chunked upload)
+
+function sendJson(res, status, obj, extraHeaders = {}) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    ...extraHeaders
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error("Payload too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function serveFileWithRange(req, res, filePath, cacheControl = "public, max-age=3600") {
+  if (!fs.existsSync(filePath)) {
+    res.writeHead(404);
+    res.end("Not Found");
+    return;
+  }
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile()) {
+    res.writeHead(404);
+    res.end("Not Found");
+    return;
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  const contentType = MIME_TYPES[ext] || "application/octet-stream";
+  const total = stat.size;
+  const range = req.headers.range;
+
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!match) {
+      res.writeHead(416, { "Content-Range": `bytes */${total}` });
+      res.end();
+      return;
+    }
+    let start = match[1] ? parseInt(match[1], 10) : 0;
+    let end = match[2] ? parseInt(match[2], 10) : total - 1;
+    if (start >= total || end >= total || start > end) {
+      res.writeHead(416, { "Content-Range": `bytes */${total}` });
+      res.end();
+      return;
+    }
+    const chunkSize = end - start + 1;
+    res.writeHead(206, {
+      "Content-Range": `bytes ${start}-${end}/${total}`,
+      "Accept-Ranges": "bytes",
+      "Content-Length": chunkSize,
+      "Content-Type": contentType,
+      "Cache-Control": cacheControl
+    });
+    fs.createReadStream(filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.writeHead(200, {
+    "Accept-Ranges": "bytes",
+    "Content-Length": total,
+    "Content-Type": contentType,
+    "Cache-Control": cacheControl
+  });
+  fs.createReadStream(filePath).pipe(res);
+}
+
+function escapeAttr(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function computeAssetVersion(pubDir) {
+  const hash = crypto.createHash("sha256");
+  for (const sub of ["styles", "js"]) {
+    const dir = path.join(pubDir, sub);
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir).sort()) {
+      const fp = path.join(dir, f);
+      if (fs.statSync(fp).isFile()) {
+        hash.update(f);
+        hash.update(fs.readFileSync(fp));
+      }
+    }
+  }
+  return hash.digest("hex").slice(0, 10);
+}
+
+const ASSET_VERSION = computeAssetVersion(PUBLIC_DIR);
+
+export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextcloudRequestFn } = {}) {
+  const store = createCardStore({ dataDir });
+  const adminAuth = createAdminAuth({ dataDir, env });
+  const nextcloud = createNextcloudArchiver({
+    env,
+    ...(nextcloudRequestFn ? { requestFn: nextcloudRequestFn } : {})
+  });
+  const configuredPublicOrigin = String(env.PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
+
+  store.sweepExpiredCards();
+  ensureDemoCard(store);
+
+  const sweepTimer = setInterval(() => {
+    store.sweepExpiredCards();
+  }, 60 * 60 * 1000);
+  sweepTimer.unref();
+
+  async function runNextcloudArchiveForCard(card) {
+    if (!nextcloud.isConfigured) {
+      return { archived: false, configured: false };
+    }
+    try {
+      const capsuleHtml = compileOfflineCapsuleHtml({
+        card,
+        publicDir: PUBLIC_DIR,
+        uploadsDir: store.uploadsDir
+      });
+      const ncRes = await nextcloud.archiveCardToNextcloud({
+        card,
+        capsuleHtml,
+        uploadsDir: store.uploadsDir
+      });
+      if (ncRes.archived) {
+        store.markNextcloudArchived(card.id, ncRes.folderPath);
+      }
+      return { configured: true, ...ncRes };
+    } catch (err) {
+      console.error("[Nextcloud Archive Error]", err);
+      return { archived: false, configured: true, error: err.message };
+    }
+  }
+
+  const handler = async (req, res) => {
+    try {
+      const host = req.headers.host || "localhost:3210";
+      const proto = req.headers["x-forwarded-proto"] || "http";
+      const origin = configuredPublicOrigin || `${proto}://${host}`;
+      const urlObj = new URL(req.url || "/", origin);
+      const pathname = urlObj.pathname;
+
+      // 1. Health & Admin Authentication / Dashboard APIs
+      if (req.method === "GET" && pathname === "/api/health") {
+        sendJson(res, 200, { ok: true, now: Date.now() });
+        return;
+      }
+
+      const logVisitorEvent = (eventType, slug = null, meta = null) => {
+        store.recordEvent({
+          eventType,
+          slug,
+          visitorHash: adminAuth.hashVisitor(req),
+          deviceType: adminAuth.detectDeviceType(req),
+          meta
+        });
+      };
+
+      // Admin login / logout / session / analytics APIs
+      if (req.method === "GET" && pathname === "/api/admin/session") {
+        sendJson(res, 200, { authenticated: adminAuth.isAuthenticated(req) }, { "Cache-Control": "no-store" });
+        return;
+      }
+
+      if (req.method === "POST" && pathname === "/api/admin/login") {
+        const rate = adminAuth.checkRateLimit(req);
+        if (!rate.allowed) {
+          sendJson(res, 429, { error: `嘗試次數過多，請 ${rate.retryAfterSec} 秒後再試` });
+          return;
+        }
+        const body = await readJsonBody(req).catch(() => ({}));
+        if (!adminAuth.verifyPassword(body.password)) {
+          adminAuth.recordFailedAttempt(req);
+          sendJson(res, 401, { error: "管理員密碼不正確" });
+          return;
+        }
+        adminAuth.clearFailedAttempts(req);
+        sendJson(
+          res,
+          200,
+          { ok: true },
+          {
+            "Set-Cookie": adminAuth.buildSetCookieHeader(req),
+            "Cache-Control": "no-store"
+          }
+        );
+        return;
+      }
+
+      if (req.method === "POST" && pathname === "/api/admin/logout") {
+        sendJson(
+          res,
+          200,
+          { ok: true },
+          {
+            "Set-Cookie": adminAuth.buildClearCookieHeader(),
+            "Cache-Control": "no-store"
+          }
+        );
+        return;
+      }
+
+      if (pathname === "/api/admin/stats" && req.method === "GET") {
+        if (!adminAuth.isAuthenticated(req)) {
+          sendJson(res, 401, { error: "Unauthorized" });
+          return;
+        }
+        const stats = store.getAdminDashboardStats();
+        sendJson(
+          res,
+          200,
+          {
+            ...stats,
+            nextcloud: {
+              configured: nextcloud.isConfigured,
+              baseDir: nextcloud.baseDir
+            }
+          },
+          { "Cache-Control": "no-store" }
+        );
+        return;
+      }
+
+      if (pathname.startsWith("/api/admin/cards/")) {
+        if (!adminAuth.isAuthenticated(req)) {
+          sendJson(res, 401, { error: "Unauthorized" });
+          return;
+        }
+        const parts = pathname.slice("/api/admin/cards/".length).split("/").filter(Boolean);
+        const targetSlug = decodeURIComponent(parts[0] || "");
+        const subAction = parts[1] || "";
+
+        if (req.method === "POST" && subAction === "permanent") {
+          const unlocked = store.unlockPermanent(targetSlug, { adminOverride: true });
+          if (unlocked.status !== "ok") {
+            sendJson(res, 404, { error: "Card not found" });
+            return;
+          }
+          const refreshed = store.getCardBySlug(targetSlug);
+          const ncResult =
+            refreshed.status === "ok" ? await runNextcloudArchiveForCard(refreshed.card) : { archived: false };
+          sendJson(res, 200, { ok: true, isPermanent: true, nextcloud: ncResult });
+          return;
+        }
+
+        if (req.method === "DELETE" && !subAction) {
+          const delRes = store.adminDeleteCard(targetSlug);
+          if (delRes.status !== "ok") {
+            sendJson(res, 400, { error: delRes.status });
+            return;
+          }
+          sendJson(res, 200, { ok: true, slug: targetSlug });
+          return;
+        }
+      }
+
+      const isAdminAllowed = () => {
+        if (adminAuth.isAuthenticated(req)) return true;
+        const explicitAdminSecret = String(env.ADMIN_PASSWORD || env.ADMIN_TOKEN || "").trim();
+        if (explicitAdminSecret) return false;
+        if (req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"]) {
+          return false;
+        }
+        return true;
+      };
+
+      if (req.method === "GET" && pathname === "/api/nextcloud/status") {
+        if (!isAdminAllowed()) {
+          sendJson(res, 403, { error: "Forbidden" });
+          return;
+        }
+        sendJson(res, 200, {
+          configured: nextcloud.isConfigured,
+          baseDir: nextcloud.baseDir
+        });
+        return;
+      }
+
+      if (req.method === "POST" && pathname === "/api/nextcloud/test") {
+        if (!isAdminAllowed()) {
+          sendJson(res, 403, { error: "Forbidden" });
+          return;
+        }
+        const result = await nextcloud.testConnection();
+        sendJson(res, result.ok ? 200 : 400, result);
+        return;
+      }
+
+      // 2a. Staging preview endpoint (for server-converted HEIC thumbnails in Studio)
+      if (req.method === "GET" && pathname.startsWith("/api/uploads/staging/")) {
+        const fname = path.basename(decodeURIComponent(pathname.slice("/api/uploads/staging/".length)));
+        const fpath = path.join(store.stagingDir, fname);
+        serveFileWithRange(req, res, fpath, "no-cache");
+        return;
+      }
+
+      // 2. Streaming & Chunked Media Upload -> staging (Cloudflare Tunnel 100MB-limit safe!)
+      if (req.method === "POST" && pathname === "/api/uploads") {
+        const rawName = decodeURIComponent(req.headers["x-file-name"] || "upload.jpg");
+        let ext = path.extname(rawName).toLowerCase();
+        if (!ALLOWED_MEDIA_EXTS.has(ext)) {
+          const ct = String(req.headers["content-type"] || "").toLowerCase();
+          if (ct.includes("heic") || ct.includes("heif")) ext = ".heic";
+          else if (ct.includes("video/quicktime")) ext = ".mov";
+          else if (ct.includes("video/webm")) ext = ".webm";
+          else if (ct.includes("video/")) ext = ".mp4";
+          else if (ct.includes("png")) ext = ".png";
+          else if (ct.includes("webp")) ext = ".webp";
+          else if (ct.includes("gif")) ext = ".gif";
+          else ext = ".jpg";
+        }
+
+        const rawUploadId = String(req.headers["x-upload-id"] || "").replace(/[^a-zA-Z0-9_-]/g, "");
+        const chunkIndex = req.headers["x-chunk-index"] !== undefined ? Number(req.headers["x-chunk-index"]) : null;
+        const totalChunks = req.headers["x-total-chunks"] !== undefined ? Number(req.headers["x-total-chunks"]) : null;
+
+        const isChunked = Boolean(rawUploadId && chunkIndex !== null && totalChunks && totalChunks > 1);
+        let tempId = isChunked ? `${rawUploadId}${ext}` : `${crypto.randomUUID()}${ext}`;
+        let destPath = path.join(store.stagingDir, tempId);
+        const existingSize = isChunked && chunkIndex > 0 && fs.existsSync(destPath) ? fs.statSync(destPath).size : 0;
+        let written = 0;
+
+        await new Promise((resolve, reject) => {
+          const ws = fs.createWriteStream(destPath, {
+            flags: isChunked && chunkIndex > 0 ? "a" : "w"
+          });
+          req.on("data", (chunk) => {
+            written += chunk.length;
+            if (existingSize + written > MAX_UPLOAD_BYTES) {
+              ws.destroy();
+              req.destroy();
+              try { fs.rmSync(destPath, { force: true }); } catch (_) {}
+              reject(new Error("檔案超過 500MB 上限"));
+            }
+          });
+          req.pipe(ws);
+          ws.on("finish", resolve);
+          ws.on("error", reject);
+          req.on("error", reject);
+        });
+
+        const isComplete = !isChunked || chunkIndex === totalChunks - 1;
+        let convertedFromHeic = false;
+        if (isComplete && (ext === ".heic" || ext === ".heif")) {
+          const convertedPath = tryConvertHeicToJpeg(destPath);
+          if (convertedPath !== destPath) {
+            destPath = convertedPath;
+            tempId = path.basename(convertedPath);
+            ext = ".jpg";
+            convertedFromHeic = true;
+          }
+        }
+
+        const totalSize = fs.existsSync(destPath) ? fs.statSync(destPath).size : written;
+        sendJson(res, 201, {
+          stagingId: tempId,
+          previewUrl: `/api/uploads/staging/${encodeURIComponent(tempId)}`,
+          convertedFromHeic,
+          size: totalSize,
+          chunkIndex,
+          complete: isComplete,
+          ext
+        });
+        return;
+      }
+
+      // 3. Create & Publish Birthday Card
+      if (req.method === "POST" && pathname === "/api/cards") {
+        const body = await readJsonBody(req);
+        const input = body.payload || {};
+
+        if (!input.recipientName && !input.headline && !input.letterBody) {
+          sendJson(res, 400, { error: "請至少填寫收件人或祝福內容" });
+          return;
+        }
+
+        // Create card row & media folder first
+        const created = store.createCard({
+          preferredSlug: body.preferredSlug,
+          payload: {},
+          passcode: body.passcode,
+          customForeverCode: body.foreverCode,
+          retentionDays: 30,
+          isPermanent: false
+        });
+
+        const moveStagedFile = (stagingId) => {
+          if (!stagingId || typeof stagingId !== "string") return null;
+          const cleanName = path.basename(stagingId);
+          const src = path.join(store.stagingDir, cleanName);
+          if (!fs.existsSync(src)) return null;
+          const dest = path.join(created.cardMediaDir, cleanName);
+          fs.renameSync(src, dest);
+          return `/media/${created.id}/${cleanName}`;
+        };
+
+        // Process photos
+        const finalPhotos = [];
+        if (Array.isArray(input.photos)) {
+          for (const p of input.photos.slice(0, 12)) {
+            const mediaUrl = p.stagingId ? moveStagedFile(p.stagingId) : p.url;
+            if (mediaUrl) {
+              finalPhotos.push({
+                url: mediaUrl,
+                caption: String(p.caption || "").slice(0, 140),
+                dateTag: String(p.dateTag || "").slice(0, 32)
+              });
+            }
+          }
+        }
+
+        // Process video
+        let finalVideo = null;
+        if (input.video) {
+          const videoUrl = input.video.stagingId
+            ? moveStagedFile(input.video.stagingId)
+            : input.video.url;
+          if (videoUrl) {
+            finalVideo = {
+              url: videoUrl,
+              caption: String(input.video.caption || "").slice(0, 160)
+            };
+          }
+        }
+
+        // Process mainGift optional image
+        let giftImageUrl = "";
+        if (input.mainGift?.stagingId) {
+          giftImageUrl = moveStagedFile(input.mainGift.stagingId) || "";
+        }
+
+        const cleanPayload = {
+          presetId: String(input.presetId || "custom").slice(0, 24),
+          themeId: String(input.themeId || "cat-atelier"),
+          recipientName: String(input.recipientName || "最親愛的妳").slice(0, 60),
+          senderName: String(input.senderName || "最愛妳的人").slice(0, 60),
+          celebrationDate: String(input.celebrationDate || getTodayDateParts().dotDate).slice(0, 32),
+          headline: String(input.headline || "").slice(0, 90),
+          subtitle: String(input.subtitle || "").slice(0, 180),
+          musicStyle: String(input.musicStyle || "music-box"),
+          candleWishText: String(input.candleWishText || "").slice(0, 200),
+          passcodeHint: String(input.passcodeHint || "").slice(0, 80),
+          photos: finalPhotos,
+          video: finalVideo,
+          letterBody: String(input.letterBody || "").slice(0, 6000),
+          letterPs: String(input.letterPs || "").slice(0, 600),
+          giftRevealStyle: input.giftRevealStyle === "scratch" ? "scratch" : "unbox",
+          mainGift: {
+            badgeText: String(input.mainGift?.badgeText || "🎁 BIRTHDAY SURPRISE").slice(0, 60),
+            title: String(input.mainGift?.title || "").slice(0, 100),
+            description: String(input.mainGift?.description || "").slice(0, 800),
+            clueOrUrl: String(input.mainGift?.clueOrUrl || "").slice(0, 400),
+            imageUrl: giftImageUrl
+          },
+          vouchers: Array.isArray(input.vouchers)
+            ? input.vouchers.slice(0, 6).map((v) => ({
+                icon: String(v?.icon || "🐾").slice(0, 8),
+                title: String(v?.title || "").slice(0, 80),
+                note: String(v?.note || "").slice(0, 120)
+              }))
+            : []
+        };
+
+        store.updateCardPayload(created.id, cleanPayload);
+        logVisitorEvent("card_create", created.slug, {
+          themeId: cleanPayload.themeId,
+          presetId: cleanPayload.presetId
+        });
+
+        const shareUrl = `${origin}/c/${encodeURIComponent(created.slug)}`;
+        const theme = getTheme(cleanPayload.themeId);
+        const qrSvg = renderBoutiqueQrSvg(shareUrl, {
+          fg: theme.isDark ? "#0F1524" : theme.colors.ink,
+          bg: "#FFFDF9",
+          accent: theme.isDark ? "#B8893A" : theme.colors.accent
+        });
+
+        sendJson(res, 201, {
+          slug: created.slug,
+          shareUrl,
+          createdAt: created.createdAt,
+          expiresAt: created.expiresAt,
+          isPermanent: created.isPermanent,
+          foreverCode: created.foreverCode,
+          manageToken: created.manageToken,
+          qrSvg
+        });
+        return;
+      }
+
+      // 4. Card API routes: /api/cards/:slug[/action]
+      if (pathname.startsWith("/api/cards/")) {
+        const rest = pathname.slice("/api/cards/".length).split("/").filter(Boolean);
+        const slug = decodeURIComponent(rest[0] || "");
+        const action = rest[1] || "";
+
+        if (req.method === "GET" && !action) {
+          if (isDemoSlug(slug)) {
+            logVisitorEvent("demo_view", slug);
+            const demoCard = buildDynamicDemoCard({
+              slug,
+              role: urlObj.searchParams.get("role")
+            });
+            sendJson(res, 200, demoCard, { "Cache-Control": "no-store" });
+            return;
+          }
+
+          const found = store.getCardBySlug(slug, { incrementView: true });
+          if (found.status === "expired") {
+            sendJson(res, 410, { error: "Card expired", expiredAt: found.expiredAt });
+            return;
+          }
+          if (found.status !== "ok") {
+            sendJson(res, 404, { error: "Card not found" });
+            return;
+          }
+          logVisitorEvent("card_view", slug);
+          const c = found.card;
+          const publicPayload = c.requiresPasscode
+            ? {
+                themeId: c.payload.themeId,
+                recipientName: c.payload.recipientName,
+                celebrationDate: c.payload.celebrationDate,
+                headline: `給 ${c.payload.recipientName || "妳"} 的專屬驚喜信封`,
+                passcodeHint: c.payload.passcodeHint,
+                musicStyle: c.payload.musicStyle
+              }
+            : c.payload;
+
+          sendJson(res, 200, {
+            slug: c.slug,
+            payload: publicPayload,
+            requiresPasscode: c.requiresPasscode,
+            createdAt: c.createdAt,
+            expiresAt: c.expiresAt,
+            isPermanent: c.isPermanent,
+            viewsCount: c.viewsCount,
+            giftClaimedAt: c.giftClaimedAt,
+            voucherClaims: c.requiresPasscode ? {} : c.voucherClaims || {}
+          });
+          return;
+        }
+
+        if (req.method === "POST" && action === "verify") {
+          const body = await readJsonBody(req);
+          const found = store.getCardBySlug(slug);
+          if (found.status !== "ok") {
+            sendJson(res, 404, { error: "Not found" });
+            return;
+          }
+          if (!store.verifyCardPasscode(found.card, body.passcode)) {
+            sendJson(res, 403, { error: "Invalid passcode" });
+            return;
+          }
+          sendJson(res, 200, {
+            ok: true,
+            payload: found.card.payload,
+            voucherClaims: found.card.voucherClaims || {}
+          });
+          return;
+        }
+
+        if (req.method === "POST" && action === "permanent") {
+          const body = await readJsonBody(req);
+          const unlocked = store.unlockPermanent(slug, {
+            foreverCode: body.foreverCode,
+            manageToken: body.manageToken
+          });
+          if (unlocked.status !== "ok") {
+            sendJson(res, 403, { error: "Invalid forever code" });
+            return;
+          }
+          logVisitorEvent("permanent_seal", slug);
+          const refreshed = store.getCardBySlug(slug);
+          const ncResult = refreshed.status === "ok"
+            ? await runNextcloudArchiveForCard(refreshed.card)
+            : { archived: false };
+          sendJson(res, 200, { ok: true, isPermanent: true, nextcloud: ncResult });
+          return;
+        }
+
+        if (req.method === "POST" && action === "archive-nextcloud") {
+          const body = await readJsonBody(req);
+          const found = store.getCardBySlug(slug);
+          if (found.status !== "ok") {
+            sendJson(res, 404, { error: "Card not found" });
+            return;
+          }
+          const codeOk =
+            body.foreverCode &&
+            String(body.foreverCode).trim().toUpperCase() === String(found.card.foreverCode).toUpperCase();
+          const tokenOk = body.manageToken && String(body.manageToken).trim() === found.card.manageToken;
+          if (!codeOk && !tokenOk) {
+            sendJson(res, 403, { error: "Invalid authorization" });
+            return;
+          }
+          const ncResult = await runNextcloudArchiveForCard(found.card);
+          sendJson(res, ncResult.archived ? 200 : 400, { ok: Boolean(ncResult.archived), nextcloud: ncResult });
+          return;
+        }
+
+        if (req.method === "POST" && action === "claim") {
+          const body = await readJsonBody(req).catch(() => ({}));
+          if (isDemoSlug(slug)) {
+            const now = Date.now();
+            if (body && body.voucherIndex !== undefined) {
+              sendJson(res, 200, {
+                status: "ok",
+                voucherIndex: Number(body.voucherIndex),
+                claimedAt: now,
+                isDemo: true
+              });
+              return;
+            }
+            sendJson(res, 200, { status: "ok", giftClaimedAt: now, isDemo: true });
+            return;
+          }
+
+          if (body && body.voucherIndex !== undefined) {
+            const claimed = store.claimVoucher(slug, body.voucherIndex);
+            if (claimed.status !== "ok") {
+              sendJson(res, 400, { error: "Invalid voucher" });
+              return;
+            }
+            logVisitorEvent("voucher_redeem", slug, { voucherIndex: claimed.voucherIndex });
+            sendJson(res, 200, claimed);
+            return;
+          }
+
+          const claimed = store.claimGift(slug);
+          sendJson(res, 200, claimed);
+          return;
+        }
+
+        if (req.method === "POST" && action === "events") {
+          const body = await readJsonBody(req, 16 * 1024).catch(() => ({}));
+          const evType = String(body.eventType || "").trim();
+          // voucher_redeem is already logged server-side on /claim to avoid duplicates
+          if (evType && evType !== "voucher_redeem") {
+            logVisitorEvent(evType, slug, body.meta || null);
+          }
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+
+        if (req.method === "GET" && action === "qr.svg") {
+          const shareUrl = `${origin}/c/${encodeURIComponent(slug)}`;
+          const svg = renderBoutiqueQrSvg(shareUrl);
+          res.writeHead(200, { "Content-Type": "image/svg+xml" });
+          res.end(svg);
+          return;
+        }
+
+        if (req.method === "GET" && action === "capsule") {
+          let targetCard = null;
+          if (isDemoSlug(slug)) {
+            targetCard = buildDynamicDemoCard({
+              slug,
+              role: urlObj.searchParams.get("role")
+            });
+          } else {
+            const found = store.getCardBySlug(slug);
+            if (found.status !== "ok") {
+              res.writeHead(404);
+              res.end("Card not found or expired");
+              return;
+            }
+            targetCard = found.card;
+          }
+          const html = compileOfflineCapsuleHtml({
+            card: targetCard,
+            publicDir: PUBLIC_DIR,
+            uploadsDir: store.uploadsDir
+          });
+          if (!isDemoSlug(slug)) {
+            logVisitorEvent("keepsake_save", slug, { kind: "capsule" });
+          }
+          const recipient = (targetCard.payload.recipientName || "birthday").replace(/[^\w\u4e00-\u9fff-]+/g, "");
+          const fileLabel = encodeURIComponent(`${recipient}-生日收藏卡.html`);
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Disposition": `attachment; filename="birthday-card.html"; filename*=UTF-8''${fileLabel}`
+          });
+          res.end(html);
+          return;
+        }
+      }
+
+      // 5. Media streaming with HTTP 206 Byte-Range support (iOS Safari video compatible)
+      if (req.method === "GET" && pathname.startsWith("/media/")) {
+        const parts = pathname.slice("/media/".length).split("/").filter(Boolean);
+        if (parts.length === 2) {
+          const cardId = path.basename(parts[0]);
+          const filename = path.basename(parts[1]);
+          const mediaPath = path.join(store.uploadsDir, cardId, filename);
+          serveFileWithRange(req, res, mediaPath, "public, max-age=86400");
+          return;
+        }
+      }
+
+      // 6. Recipient Card Page (/c/:slug) with Dynamic Open Graph tags for LINE / iMessage previews
+      if (req.method === "GET" && pathname.startsWith("/c/")) {
+        const slug = decodeURIComponent(pathname.slice("/c/".length).split("/")[0] || "");
+        const template = fs.readFileSync(path.join(PUBLIC_DIR, "card.html"), "utf8");
+
+        let ogTitle = "拾光貓語 · 專屬生日驚喜卡片";
+        let ogDesc = "有一份專屬的溫暖生日祝福與驚喜禮物，點擊封蠟開啟 ✨";
+        let ogImage = `${origin}/assets/themes/cat-atelier/hero.jpg`;
+
+        if (!isDemoSlug(slug)) {
+          const found = store.getCardBySlug(slug);
+          if (found.status === "ok") {
+            const p = found.card.payload;
+            const th = getTheme(p.themeId);
+            ogTitle = p.headline || `祝 ${p.recipientName || "你"} 生日快樂 ✨`;
+            ogDesc = p.subtitle || "輕觸封蠟印章，開啟專屬生日回憶與驚喜禮物 🐾";
+            ogImage = `${origin}${th.assets.hero}`;
+          }
+        }
+
+        const html = template
+          .replaceAll("__OG_TITLE__", escapeAttr(ogTitle))
+          .replaceAll("__OG_DESC__", escapeAttr(ogDesc))
+          .replaceAll("__OG_IMAGE__", escapeAttr(ogImage))
+          .replaceAll("__ASSET_VER__", ASSET_VERSION);
+
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store, no-cache, must-revalidate"
+        });
+        res.end(html);
+        return;
+      }
+
+      // 7. Admin Page (/admin) & Static Public Files
+      if (req.method === "GET" && (pathname === "/admin" || pathname === "/admin/")) {
+        const adminHtmlPath = path.join(PUBLIC_DIR, "admin.html");
+        const html = fs.readFileSync(adminHtmlPath, "utf8").replaceAll("__ASSET_VER__", ASSET_VERSION);
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+          "X-Robots-Tag": "noindex, nofollow"
+        });
+        res.end(html);
+        return;
+      }
+
+      if (req.method === "GET") {
+        if (pathname === "/") {
+          logVisitorEvent("studio_visit");
+        }
+        const relPath = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+        const safePath = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, "");
+        const fullPath = path.join(PUBLIC_DIR, safePath);
+        if (fullPath.startsWith(PUBLIC_DIR) && fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+          const ext = path.extname(fullPath).toLowerCase();
+          if (ext === ".html") {
+            const html = fs.readFileSync(fullPath, "utf8").replaceAll("__ASSET_VER__", ASSET_VERSION);
+            res.writeHead(200, {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": "no-store, no-cache, must-revalidate"
+            });
+            res.end(html);
+            return;
+          }
+          const isCodeAsset = ext === ".css" || ext === ".js" || ext === ".mjs";
+          serveFileWithRange(
+            req,
+            res,
+            fullPath,
+            isCodeAsset ? "no-store, no-cache, must-revalidate" : "public, max-age=86400"
+          );
+          return;
+        }
+      }
+
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not Found");
+    } catch (err) {
+      console.error("[Server Error]", err);
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: err.message || "Internal server error" });
+      }
+    }
+  };
+
+  const server = http.createServer(handler);
+
+  return { server, store, adminAuth, handler };
+}
+
+// Start server when executed directly
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT) || 3210;
+  const { server } = createAppServer();
+  server.listen(port, () => {
+    console.log(`🐾 拾光貓語 Purrfect Memoir 已啟動：http://localhost:${port}`);
+    console.log(`🎂 預覽成品範例生日卡：http://localhost:${port}/c/demo`);
+  });
+}

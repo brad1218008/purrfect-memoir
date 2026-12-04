@@ -1,0 +1,16 @@
+{
+  "name": "purrfect-memoir",
+  "version": "1.0.0",
+  "description": "拾光貓語 Purrfect Memoir — 高質感動畫風格生日卡片製作與時光膠囊珍藏網頁平台（支援照片、影片、互動拆禮物／貓掌刮刮樂、30天雲端保留與永久離線封存）",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node --no-warnings server/index.mjs",
+    "dev": "node --no-warnings --watch server/index.mjs",
+    "test": "node --no-warnings --test tests/*.test.mjs"
+  }
+}
