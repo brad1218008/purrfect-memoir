@@ -500,3 +500,60 @@ test("Admin-only analytics dashboard: session login, funnel tracking, device bre
   const afterDel = (await invokeHandler(handler, { url: "/api/admin/stats", headers: { Cookie: cookiePair } })).json();
   assert.equal(afterDel.overview.totalCards, 0);
 });
+
+test("Returning visitors reuse an unlock token, and the creator's own preview is not counted", async (t) => {
+  const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-test-"));
+  const { handler } = createAppServer({ dataDir: tmpDataDir });
+  t.after(() => {
+    fs.rmSync(tmpDataDir, { recursive: true, force: true });
+  });
+
+  const post = (url, body) =>
+    invokeHandler(handler, { method: "POST", url, headers: { "Content-Type": "application/json" }, body });
+
+  const createRes = await post("/api/cards", {
+    preferredSlug: "remember-me",
+    passcode: "1207",
+    payload: { themeId: "cat-atelier", recipientName: "小明", letterBody: "秘密的信" }
+  });
+  assert.equal(createRes.status, 201);
+  const { manageToken } = createRes.json();
+  assert.ok(manageToken);
+
+  // First visit: the right passcode hands back a token the device can keep instead of the passcode
+  const firstVerify = await post("/api/cards/remember-me/verify", { passcode: "1207" });
+  assert.equal(firstVerify.status, 200);
+  const { unlockToken } = firstVerify.json();
+  assert.equal(typeof unlockToken, "string");
+  assert.ok(!unlockToken.includes("1207"));
+
+  // Next visit: the token alone unlocks the letter
+  const tokenVerify = await post("/api/cards/remember-me/verify", { unlockToken });
+  assert.equal(tokenVerify.status, 200);
+  assert.equal(tokenVerify.json().payload.letterBody, "秘密的信");
+
+  // A forged token or an empty request does not
+  assert.equal((await post("/api/cards/remember-me/verify", { unlockToken: "forged" })).status, 403);
+  assert.equal((await post("/api/cards/remember-me/verify", {})).status, 403);
+
+  // The creator unlocks with their manage token, never needing the passcode
+  assert.equal((await post("/api/cards/remember-me/verify", { manageToken })).status, 200);
+  assert.equal((await post("/api/cards/remember-me/verify", { manageToken: "nope" })).status, 403);
+
+  // Creator preview: flagged, and the view count stays put
+  const ownerView = await invokeHandler(handler, {
+    url: "/api/cards/remember-me",
+    headers: { "X-PM-Manage-Token": manageToken }
+  });
+  assert.equal(ownerView.status, 200);
+  assert.equal(ownerView.json().isOwnerPreview, true);
+  assert.equal(ownerView.json().viewsCount, 0);
+
+  // A recipient visit (or a wrong token) counts as a real view
+  const recipientView = await invokeHandler(handler, {
+    url: "/api/cards/remember-me",
+    headers: { "X-PM-Manage-Token": "wrong" }
+  });
+  assert.equal(recipientView.json().isOwnerPreview, false);
+  assert.equal(recipientView.json().viewsCount, 1);
+});

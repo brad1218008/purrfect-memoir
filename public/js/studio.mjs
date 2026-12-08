@@ -14,6 +14,16 @@ const state = {
 const studioAudio = createMusicBox();
 let audioPreviewPlaying = false;
 
+const photoDragState = {
+  active: false,
+  draggedUid: null,
+  targetUid: null,
+  placeAfter: false,
+  pendingRender: false,
+  touchGhost: null,
+  touchOffsetY: 0
+};
+
 // Compress large photos client-side to Retina 1600px JPEG for snappy mobile loading
 async function optimizeImageFile(file) {
   if (!file.type.startsWith("image/") || file.type === "image/gif" || file.size < 450 * 1024) {
@@ -259,15 +269,175 @@ function renderThemePicker() {
   });
 }
 
-// 2. Render Photos List
-function renderPhotoList() {
+// 2. Render Photos List & Drag-and-Drop Sorting
+function computePhotoInsertIndex(fromIdx, targetIdx, placeAfter) {
+  if (fromIdx === -1 || targetIdx === -1) return -1;
+  let insertIdx = placeAfter ? targetIdx + 1 : targetIdx;
+  if (fromIdx < insertIdx) insertIdx -= 1;
+  return insertIdx;
+}
+
+function reorderPhotoByUid(draggedUid, targetUid, placeAfter) {
+  if (!draggedUid || !targetUid || draggedUid === targetUid) return false;
+  const fromIdx = state.photos.findIndex((item) => item.uid === draggedUid);
+  const targetIdx = state.photos.findIndex((item) => item.uid === targetUid);
+  const insertIdx = computePhotoInsertIndex(fromIdx, targetIdx, placeAfter);
+  if (insertIdx === -1 || insertIdx === fromIdx) return false;
+
+  const [moved] = state.photos.splice(fromIdx, 1);
+  state.photos.splice(insertIdx, 0, moved);
+  return true;
+}
+
+function clearPhotoDropIndicators() {
+  document.querySelectorAll("#photoList .st-photo-item").forEach((el) => {
+    el.classList.remove("drag-over-before", "drag-over-after");
+  });
+}
+
+function resetPhotoDragState({ rerender = false } = {}) {
+  if (photoDragState.touchGhost) {
+    photoDragState.touchGhost.remove();
+    photoDragState.touchGhost = null;
+  }
+  document.querySelectorAll("#photoList .st-photo-item").forEach((el) => {
+    el.classList.remove("is-dragging", "drag-over-before", "drag-over-after");
+  });
+  const shouldRender = rerender || photoDragState.pendingRender;
+  photoDragState.active = false;
+  photoDragState.draggedUid = null;
+  photoDragState.targetUid = null;
+  photoDragState.placeAfter = false;
+  photoDragState.pendingRender = false;
+  if (shouldRender) {
+    renderPhotoList();
+  }
+}
+
+function updatePhotoDropTargetFromY(clientY) {
+  const rows = Array.from(document.querySelectorAll("#photoList .st-photo-item"));
+  if (!rows.length) return;
+
+  let bestRow = null;
+  let placeAfter = false;
+
+  for (const row of rows) {
+    const rect = row.getBoundingClientRect();
+    if (clientY <= rect.bottom) {
+      bestRow = row;
+      placeAfter = clientY >= rect.top + rect.height / 2;
+      break;
+    }
+  }
+  if (!bestRow) {
+    bestRow = rows[rows.length - 1];
+    placeAfter = true;
+  }
+
+  clearPhotoDropIndicators();
+  const targetUid = bestRow.dataset.uid;
+  if (!targetUid || targetUid === photoDragState.draggedUid) {
+    photoDragState.targetUid = null;
+    return;
+  }
+
+  const fromIdx = state.photos.findIndex((item) => item.uid === photoDragState.draggedUid);
+  const targetIdx = state.photos.findIndex((item) => item.uid === targetUid);
+  const insertIdx = computePhotoInsertIndex(fromIdx, targetIdx, placeAfter);
+  if (insertIdx === -1 || insertIdx === fromIdx) {
+    photoDragState.targetUid = null;
+    return;
+  }
+
+  photoDragState.targetUid = targetUid;
+  photoDragState.placeAfter = placeAfter;
+  bestRow.classList.add(placeAfter ? "drag-over-after" : "drag-over-before");
+}
+
+function updatePhotoProgressUI(uid, pct) {
+  const row = document.querySelector(`#photoList .st-photo-item[data-uid="${uid}"]`);
+  const fill = row?.querySelector(".st-progress-fill");
+  if (fill) {
+    fill.style.width = `${pct}%`;
+  } else if (!photoDragState.active) {
+    renderPhotoList();
+  }
+}
+
+function setupPhotoListDragContainer() {
   const listEl = document.getElementById("photoList");
+  if (!listEl) return;
+
+  listEl.addEventListener("dragover", (e) => {
+    if (!photoDragState.active || !photoDragState.draggedUid) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    updatePhotoDropTargetFromY(e.clientY);
+  });
+
+  listEl.addEventListener("dragleave", (e) => {
+    if (!photoDragState.active) return;
+    if (!listEl.contains(e.relatedTarget)) {
+      clearPhotoDropIndicators();
+      photoDragState.targetUid = null;
+    }
+  });
+
+  listEl.addEventListener("drop", (e) => {
+    if (!photoDragState.active || !photoDragState.draggedUid) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!photoDragState.targetUid) {
+      if (e.clientY > 0) {
+        updatePhotoDropTargetFromY(e.clientY);
+      } else {
+        const fallbackRow = e.target.closest?.(".st-photo-item");
+        if (fallbackRow?.dataset?.uid && fallbackRow.dataset.uid !== photoDragState.draggedUid) {
+          photoDragState.targetUid = fallbackRow.dataset.uid;
+          photoDragState.placeAfter = false;
+        }
+      }
+    }
+    const moved = reorderPhotoByUid(
+      photoDragState.draggedUid,
+      photoDragState.targetUid,
+      photoDragState.placeAfter
+    );
+    resetPhotoDragState({ rerender: moved });
+  });
+}
+
+function renderPhotoList() {
+  if (photoDragState.active) {
+    photoDragState.pendingRender = true;
+    return;
+  }
+
+  const listEl = document.getElementById("photoList");
+  const sortHintEl = document.getElementById("photoSortHint");
+  const isSortable = state.photos.length > 1;
+  if (sortHintEl) {
+    sortHintEl.style.display = isSortable ? "block" : "none";
+  }
+
   listEl.innerHTML = "";
   state.photos.forEach((p, idx) => {
     const row = document.createElement("div");
-    row.className = "st-photo-item";
+    row.className = `st-photo-item${isSortable ? " is-sortable" : ""}`;
+    row.dataset.uid = p.uid;
+    row.draggable = isSortable;
     row.innerHTML = `
-      <img src="${p.localUrl}" alt="Photo ${idx + 1}" />
+      <div class="st-photo-drag-handle${isSortable ? "" : " is-disabled"}" title="${isSortable ? "拖拉調整照片順序" : "新增多張照片後可拖拉排序"}" aria-label="拖拉調整順序">
+        <svg width="14" height="18" viewBox="0 0 14 18" fill="currentColor" aria-hidden="true">
+          <circle cx="4" cy="3.5" r="1.5"></circle>
+          <circle cx="10" cy="3.5" r="1.5"></circle>
+          <circle cx="4" cy="9" r="1.5"></circle>
+          <circle cx="10" cy="9" r="1.5"></circle>
+          <circle cx="4" cy="14.5" r="1.5"></circle>
+          <circle cx="10" cy="14.5" r="1.5"></circle>
+        </svg>
+      </div>
+      <img src="${p.localUrl}" alt="Photo ${idx + 1}" draggable="false" />
       <div style="flex:1;min-width:0;">
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <input type="text" class="st-input photo-cap-input" placeholder="照片小註解（選填）" value="${(p.caption || "").replace(/"/g, "&quot;")}" style="padding:7px 10px;font-size:13px;flex:1;min-width:160px;" />
@@ -279,11 +449,119 @@ function renderPhotoList() {
             : `<div style="font-size:11px;color:var(--st-muted);margin-top:4px;">✅ 拍立得 #${idx + 1}</div>`
         }
       </div>
-      <div style="display:flex;flex-direction:column;gap:4px;">
-        ${idx > 0 ? `<button type="button" class="st-btn move-up" style="padding:3px 8px;font-size:11px;">↑</button>` : ""}
-        <button type="button" class="st-btn remove-photo" style="padding:3px 8px;font-size:11px;">✕</button>
+      <div class="st-photo-actions">
+        ${
+          isSortable
+            ? `<div class="st-photo-order-btns">
+                ${idx > 0 ? `<button type="button" class="st-btn move-up" title="往前移" aria-label="往前移">↑</button>` : ""}
+                ${idx < state.photos.length - 1 ? `<button type="button" class="st-btn move-down" title="往後移" aria-label="往後移">↓</button>` : ""}
+              </div>`
+            : ""
+        }
+        <button type="button" class="st-btn remove-photo" title="移除照片" aria-label="移除照片">✕</button>
       </div>
     `;
+
+    // Prevent inputs/buttons from triggering row drag so text selection & clicks remain smooth
+    row.addEventListener("pointerdown", (e) => {
+      if (!isSortable) return;
+      row.draggable = !e.target.closest("input, textarea, button");
+    });
+    row.addEventListener("pointerup", () => {
+      row.draggable = isSortable;
+    });
+    row.addEventListener("pointerleave", () => {
+      if (!photoDragState.active) row.draggable = isSortable;
+    });
+
+    // Desktop HTML5 Drag-and-Drop
+    row.addEventListener("dragstart", (e) => {
+      if (!isSortable || e.target.closest("input, textarea, button")) {
+        e.preventDefault();
+        return;
+      }
+      photoDragState.active = true;
+      photoDragState.draggedUid = p.uid;
+      photoDragState.targetUid = null;
+      photoDragState.placeAfter = false;
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", p.uid);
+      }
+      requestAnimationFrame(() => {
+        row.classList.add("is-dragging");
+      });
+    });
+
+    row.addEventListener("dragend", () => {
+      row.draggable = isSortable;
+      resetPhotoDragState();
+    });
+
+    // Mobile / Touch Drag-and-Drop via drag handle
+    const handle = row.querySelector(".st-photo-drag-handle");
+    if (handle && isSortable) {
+      handle.addEventListener(
+        "touchstart",
+        (e) => {
+          if (e.touches.length !== 1) return;
+          e.preventDefault();
+          const touch = e.touches[0];
+          const rect = row.getBoundingClientRect();
+
+          photoDragState.active = true;
+          photoDragState.draggedUid = p.uid;
+          photoDragState.targetUid = null;
+          photoDragState.placeAfter = false;
+          photoDragState.touchOffsetY = touch.clientY - rect.top;
+
+          const ghost = row.cloneNode(true);
+          ghost.classList.add("st-photo-touch-ghost");
+          ghost.style.left = `${rect.left}px`;
+          ghost.style.top = `${rect.top}px`;
+          ghost.style.width = `${rect.width}px`;
+          document.body.appendChild(ghost);
+          photoDragState.touchGhost = ghost;
+
+          row.classList.add("is-dragging");
+        },
+        { passive: false }
+      );
+
+      handle.addEventListener(
+        "touchmove",
+        (e) => {
+          if (!photoDragState.active || photoDragState.draggedUid !== p.uid || !e.touches.length) return;
+          e.preventDefault();
+          const touch = e.touches[0];
+          if (photoDragState.touchGhost) {
+            photoDragState.touchGhost.style.top = `${touch.clientY - photoDragState.touchOffsetY}px`;
+          }
+          if (touch.clientY < 64) {
+            window.scrollBy(0, -10);
+          } else if (touch.clientY > window.innerHeight - 64) {
+            window.scrollBy(0, 10);
+          }
+          updatePhotoDropTargetFromY(touch.clientY);
+        },
+        { passive: false }
+      );
+
+      const finishTouchDrag = (commit) => {
+        if (!photoDragState.active || photoDragState.draggedUid !== p.uid) return;
+        const moved = commit
+          ? reorderPhotoByUid(
+              photoDragState.draggedUid,
+              photoDragState.targetUid,
+              photoDragState.placeAfter
+            )
+          : false;
+        resetPhotoDragState({ rerender: moved });
+      };
+
+      handle.addEventListener("touchend", () => finishTouchDrag(true));
+      handle.addEventListener("touchcancel", () => finishTouchDrag(false));
+    }
 
     row.querySelector(".photo-cap-input").addEventListener("input", (e) => {
       p.caption = e.target.value;
@@ -295,6 +573,13 @@ function renderPhotoList() {
     if (upBtn) {
       upBtn.addEventListener("click", () => {
         [state.photos[idx - 1], state.photos[idx]] = [state.photos[idx], state.photos[idx - 1]];
+        renderPhotoList();
+      });
+    }
+    const downBtn = row.querySelector(".move-down");
+    if (downBtn) {
+      downBtn.addEventListener("click", () => {
+        [state.photos[idx + 1], state.photos[idx]] = [state.photos[idx], state.photos[idx + 1]];
         renderPhotoList();
       });
     }
@@ -331,7 +616,7 @@ async function handlePhotoFiles(fileList) {
       const optimized = isHeic ? rawFile : await optimizeImageFile(rawFile);
       const uploaded = await uploadFileWithProgress(optimized, (pct) => {
         item.progress = pct;
-        renderPhotoList();
+        updatePhotoProgressUI(item.uid, pct);
       });
       item.stagingId = uploaded.stagingId;
       if (uploaded.previewUrl && (isHeic || uploaded.convertedFromHeic)) {
@@ -443,7 +728,21 @@ function downloadSvgAsPng(svgMarkup, filename = "birthday-card-qrcode.png") {
 }
 
 // Show Publish Success Modal (Simple & Clean)
+// Remember cards published from this device so opening them here is a creator preview:
+// no view counts, no analytics, and voucher stamps stay on screen instead of being recorded.
+const OWNED_CARDS_KEY = "pm_owned_cards";
+
+function rememberOwnedCard(slug, manageToken) {
+  if (!slug || !manageToken) return;
+  try {
+    const owned = JSON.parse(localStorage.getItem(OWNED_CARDS_KEY) || "{}") || {};
+    owned[slug] = manageToken;
+    localStorage.setItem(OWNED_CARDS_KEY, JSON.stringify(owned));
+  } catch (_) {}
+}
+
 function showPublishModal(result) {
+  rememberOwnedCard(result.slug, result.manageToken);
   const modal = document.getElementById("publishModal");
   const content = document.getElementById("publishModalContent");
   const expDate = new Date(result.expiresAt);
@@ -489,6 +788,9 @@ function showPublishModal(result) {
           📦 下載離線收藏檔
         </a>
       </div>
+      <p style="font-size:11.5px;color:var(--st-muted);margin:8px 0 0;line-height:1.6;">
+        👀 在這台裝置打開卡片會是預覽模式：不會算進瀏覽數，兌換券也只是模擬，對方收到時一切都是全新的。
+      </p>
 
       <button type="button" id="closePublishModalBtn" class="st-btn" style="margin-top:8px;width:100%;border:none;background:transparent;color:var(--st-muted);padding:6px;">
         返回繼續編輯
@@ -540,6 +842,7 @@ function showPublishModal(result) {
 
 // Initialize Studio Events
 function initStudio() {
+  setupPhotoListDragContainer();
   renderPhotoList();
   applyPresetRole("wife", { announce: false });
 
@@ -568,10 +871,16 @@ function initStudio() {
     handlePhotoFiles(e.target.files);
     photoInput.value = "";
   });
-  photoDrop.addEventListener("dragover", (e) => e.preventDefault());
-  photoDrop.addEventListener("drop", (e) => {
+  photoDrop.addEventListener("dragover", (e) => {
+    if (photoDragState.active) return;
     e.preventDefault();
-    handlePhotoFiles(e.dataTransfer.files);
+  });
+  photoDrop.addEventListener("drop", (e) => {
+    if (photoDragState.active) return;
+    e.preventDefault();
+    if (e.dataTransfer?.files?.length) {
+      handlePhotoFiles(e.dataTransfer.files);
+    }
   });
 
   // Video Dropzone

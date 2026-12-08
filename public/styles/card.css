@@ -75,6 +75,54 @@
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
+.pm-floating-bar .pm-pill-btn.pm-hidden {
+  display: none;
+}
+
+/* Creator preview banner: the creator's own taps are not recorded for the recipient */
+.pm-preview-banner {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 46;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 7px 8px 7px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--c-ink) 86%, transparent);
+  color: #fff;
+  font-size: 12.5px;
+  font-family: "PingFang TC", -apple-system, BlinkMacSystemFont, sans-serif;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.pm-preview-label {
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .pm-preview-detail {
+    display: none;
+  }
+}
+
+.pm-preview-banner button {
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border: none;
+  border-radius: 999px;
+  background: var(--c-accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .pm-pill-btn:hover {
   transform: translateY(-1px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.11);

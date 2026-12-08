@@ -598,7 +598,10 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
             return;
           }
 
-          const found = store.getCardBySlug(slug, { incrementView: true });
+          // The creator previewing their own card (identified by the manage token kept on their device)
+          // should not count as a view or show up in the recipient funnel.
+          const previewToken = String(req.headers["x-pm-manage-token"] || "").trim();
+          const found = store.getCardBySlug(slug);
           if (found.status === "expired") {
             sendJson(res, 410, { error: "Card expired", expiredAt: found.expiredAt });
             return;
@@ -607,8 +610,12 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
             sendJson(res, 404, { error: "Card not found" });
             return;
           }
-          logVisitorEvent("card_view", slug);
           const c = found.card;
+          const isOwnerPreview = Boolean(previewToken) && store.isCardOwner(c, previewToken);
+          if (!isOwnerPreview) {
+            store.recordCardView(c);
+            logVisitorEvent("card_view", slug);
+          }
           const publicPayload = c.requiresPasscode
             ? {
                 themeId: c.payload.themeId,
@@ -629,7 +636,8 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
             isPermanent: c.isPermanent,
             viewsCount: c.viewsCount,
             giftClaimedAt: c.giftClaimedAt,
-            voucherClaims: c.requiresPasscode ? {} : c.voucherClaims || {}
+            voucherClaims: c.requiresPasscode ? {} : c.voucherClaims || {},
+            isOwnerPreview
           });
           return;
         }
@@ -641,14 +649,22 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
             sendJson(res, 404, { error: "Not found" });
             return;
           }
-          if (!store.verifyCardPasscode(found.card, body.passcode)) {
+          const card = found.card;
+          // Accept the passcode itself, a remembered unlock token from an earlier visit, or the creator's manage token
+          const granted =
+            !card.requiresPasscode ||
+            (body.passcode !== undefined && store.verifyCardPasscode(card, body.passcode)) ||
+            (body.unlockToken !== undefined && store.verifyUnlockToken(card, body.unlockToken)) ||
+            (body.manageToken !== undefined && store.isCardOwner(card, body.manageToken));
+          if (!granted) {
             sendJson(res, 403, { error: "Invalid passcode" });
             return;
           }
           sendJson(res, 200, {
             ok: true,
-            payload: found.card.payload,
-            voucherClaims: found.card.voucherClaims || {}
+            payload: card.payload,
+            voucherClaims: card.voucherClaims || {},
+            unlockToken: store.issueUnlockToken(card)
           });
           return;
         }

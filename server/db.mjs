@@ -229,6 +229,13 @@ export function createCardStore({ dataDir }) {
     db.prepare(`UPDATE cards SET payload_json = ? WHERE id = ?`).run(JSON.stringify(payload), id);
   }
 
+  function recordCardView(card) {
+    const now = Date.now();
+    incrementViewsStmt.run(now, card.id);
+    card.viewsCount += 1;
+    card.lastViewedAt = now;
+  }
+
   function getCardBySlug(slug, { incrementView = false } = {}) {
     const row = getBySlugStmt.get(slug);
     if (!row) return { status: "not_found" };
@@ -278,6 +285,32 @@ export function createCardStore({ dataDir }) {
   function verifyCardPasscode(card, inputCode) {
     if (!card.requiresPasscode) return true;
     return hashPasscode(inputCode) === card.passcodeHash;
+  }
+
+  function safeEqualText(a, b) {
+    const bufA = Buffer.from(String(a || ""), "utf8");
+    const bufB = Buffer.from(String(b || ""), "utf8");
+    if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  }
+
+  // Remembers "this device already typed the right passcode" without storing the passcode itself.
+  // Keyed by the card's secret manage token and bound to the current passcode hash.
+  function issueUnlockToken(card) {
+    if (!card.requiresPasscode) return null;
+    return crypto
+      .createHmac("sha256", String(card.manageToken))
+      .update(`unlock:${card.slug}:${card.passcodeHash}`)
+      .digest("base64url");
+  }
+
+  function verifyUnlockToken(card, token) {
+    if (!card.requiresPasscode) return true;
+    return safeEqualText(token, issueUnlockToken(card));
+  }
+
+  function isCardOwner(card, manageToken) {
+    return safeEqualText(manageToken, card.manageToken);
   }
 
   function unlockPermanent(slug, { foreverCode, manageToken, adminOverride = false } = {}) {
@@ -715,6 +748,10 @@ export function createCardStore({ dataDir }) {
     updateCardPayload,
     getCardBySlug,
     verifyCardPasscode,
+    issueUnlockToken,
+    verifyUnlockToken,
+    isCardOwner,
+    recordCardView,
     unlockPermanent,
     markNextcloudArchived,
     claimGift,

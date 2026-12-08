@@ -154,6 +154,8 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
   const {
     embedded = false,
     skipEnvelope = false,
+    resumed = false,
+    previewMode = false,
     offlineCapsule = false,
     assetMap = null,
     initialUnlocks = null,
@@ -161,7 +163,9 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
     onUnlockPermanent = null,
     onClaimGift = null,
     onRedeemVoucher = null,
-    onTrackEvent = null
+    onTrackEvent = null,
+    onEnvelopeOpen = null,
+    onReseal = null
   } = options;
 
   const unlockState = {
@@ -211,7 +215,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
 
   // Load persisted voucher claims (server DB + localStorage fallback for offline capsules)
   const localClaimsKey =
-    cardRecord.slug && !cardRecord.isDemo ? `pm_voucher_claims_${cardRecord.slug}` : null;
+    cardRecord.slug && !cardRecord.isDemo && !previewMode ? `pm_voucher_claims_${cardRecord.slug}` : null;
   let localSavedClaims = {};
   if (localClaimsKey) {
     try {
@@ -301,8 +305,24 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
   stage.innerHTML = `
     <canvas class="pm-particles-canvas"></canvas>
 
+    ${
+      previewMode
+        ? `<div class="pm-preview-banner" data-role="preview-banner">
+             <span class="pm-preview-label">👀 預覽模式<span class="pm-preview-detail">・你的操作不會被對方看到</span></span>
+             ${onReseal ? `<button type="button" data-role="preview-restart-btn">從頭再看一次</button>` : ""}
+           </div>`
+        : ""
+    }
+
     <!-- Floating Audio Toggle -->
     <div class="pm-floating-bar">
+      ${
+        onReseal
+          ? `<button type="button" class="pm-pill-btn ${skipEnvelope ? "" : "pm-hidden"}" data-role="reseal-btn" aria-label="重新封上信封，從頭再拆一次">
+               <span>✉️</span><span>重新封上</span>
+             </button>`
+          : ""
+      }
       ${
         payload.musicStyle !== "silent"
           ? `<button type="button" class="pm-pill-btn" data-role="music-btn" aria-label="切換背景音樂">
@@ -1057,9 +1077,17 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
     }
   };
 
+  function notifyEnvelopeOpen() {
+    if (!onEnvelopeOpen) return;
+    try {
+      onEnvelopeOpen();
+    } catch (_) {}
+  }
+
   if (skipEnvelope) {
-    if (cardRecord.passcodeUnlocked) {
+    if (cardRecord.passcodeUnlocked && !resumed) {
       emitEvent("envelope_open");
+      notifyEnvelopeOpen();
       if (payload.musicStyle !== "silent") {
         musicBox.start(payload.musicStyle || "music-box");
         const mDisc = stage.querySelector('[data-role="music-disc"]');
@@ -1116,10 +1144,13 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
         return;
       }
       cardRecord.passcodeUnlocked = true;
+      // The host may have remounted a fresh, unlocked card in our place: stop driving this detached one
+      if (!stage.isConnected) return;
     }
 
     unsealing = true;
     emitEvent("envelope_open");
+    notifyEnvelopeOpen();
     musicBox.playSealOpen();
     if (payload.musicStyle !== "silent") {
       setTimeout(() => musicBox.start(payload.musicStyle || "music-box"), 520);
@@ -1140,6 +1171,7 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
     setTimeout(() => {
       envScreen.classList.add("pm-hidden");
       cardMain.classList.remove("pm-hidden");
+      if (resealBtn) resealBtn.classList.remove("pm-hidden");
       activateContentObservers();
       if (giftRevealStyle === "scratch" && hasAnyGift && isChapterUnlocked(giftSection)) {
         initScratchCard();
@@ -1148,6 +1180,21 @@ export function mountBirthdayCard(container, cardRecord, options = {}) {
   }
 
   if (sealBtn) sealBtn.addEventListener("click", handleOpenEnvelope);
+
+  // Reseal: forget this device's progress and replay the whole unsealing ceremony
+  const resealBtn = stage.querySelector('[data-role="reseal-btn"]');
+  if (resealBtn) {
+    resealBtn.addEventListener("click", () => {
+      const ok = window.confirm("要重新封上信封、從頭再拆一次嗎？\n（已兌換的券不會受影響）");
+      if (!ok) return;
+      onReseal();
+    });
+  }
+
+  const previewRestartBtn = stage.querySelector('[data-role="preview-restart-btn"]');
+  if (previewRestartBtn) {
+    previewRestartBtn.addEventListener("click", () => onReseal());
+  }
   if (sealCaption) sealCaption.addEventListener("click", handleOpenEnvelope);
 
   // Hero Art & Vignette Cat Easter Egg

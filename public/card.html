@@ -74,9 +74,106 @@
     const slug = decodeURIComponent(parts[parts.length - 1] || "");
     const search = window.location.search || "";
 
+    // ── Per-device memory ─────────────────────────────────────────────
+    // Progress lives on the viewer's own device, so the creator previewing on theirs
+    // never "opens" the card on the recipient's behalf.
+    const OWNED_CARDS_KEY = "pm_owned_cards"; // { [slug]: manageToken } written by the studio after publishing
+    const progressKey = `pm_progress_${slug}`;
+
+    function readJson(storage, key) {
+      try {
+        return JSON.parse(storage.getItem(key) || "null");
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function writeJson(storage, key, value) {
+      try {
+        storage.setItem(key, JSON.stringify(value));
+      } catch (_) {}
+    }
+
+    function getOwnedManageToken() {
+      const owned = readJson(localStorage, OWNED_CARDS_KEY);
+      return owned && typeof owned[slug] === "string" ? owned[slug] : null;
+    }
+
+    function forgetOwnedCard() {
+      const owned = readJson(localStorage, OWNED_CARDS_KEY) || {};
+      delete owned[slug];
+      writeJson(localStorage, OWNED_CARDS_KEY, owned);
+    }
+
+    let mounted = null;
+    let previewMode = false;
+    let progressStore = null; // localStorage for recipients, sessionStorage for the creator's preview
+    let progress = { envelopeOpened: false, unlocks: {}, unlockToken: null };
+
+    function saveProgress(patch) {
+      progress = { ...progress, ...patch, updatedAt: Date.now() };
+      if (progressStore) writeJson(progressStore, progressKey, progress);
+    }
+
+    function resealAndRestart() {
+      // Keep the remembered unlock token so resealing doesn't make anyone retype the passcode
+      if (progressStore) {
+        writeJson(progressStore, progressKey, {
+          envelopeOpened: false,
+          unlocks: {},
+          unlockToken: progress.unlockToken || null
+        });
+      }
+      window.scrollTo(0, 0);
+      window.location.reload();
+    }
+
+    async function verifyCard(body) {
+      const vRes = await fetch(`/api/cards/${encodeURIComponent(slug)}/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (!vRes.ok) return null;
+      return vRes.json();
+    }
+
+    function applyUnlocked(cardRecord, unlocked) {
+      cardRecord.payload = unlocked.payload;
+      cardRecord.voucherClaims = unlocked.voucherClaims || {};
+      cardRecord.passcodeUnlocked = true;
+      if (cardRecord.payload?.headline) document.title = cardRecord.payload.headline;
+      if (unlocked.unlockToken) saveProgress({ unlockToken: unlocked.unlockToken });
+    }
+
+    function mountCard(cardRecord, extra = {}) {
+      if (mounted && typeof mounted.destroy === "function") mounted.destroy();
+      mounted = mountBirthdayCard(app, cardRecord, {
+        previewMode,
+        initialUnlocks: extra.resumed ? progress.unlocks : null,
+        onUnlockProgress: (unlocks) => saveProgress({ unlocks }),
+        onEnvelopeOpen: () => saveProgress({ envelopeOpened: true }),
+        onReseal: progressStore ? resealAndRestart : null,
+        onUnlockPermanent: unlockPermanentHandler,
+        onClaimGift: previewMode ? () => {} : claimGiftHandler,
+        onRedeemVoucher: previewMode ? previewRedeemVoucherHandler : redeemVoucherHandler,
+        onTrackEvent: previewMode ? null : trackEventHandler,
+        onVerifyPasscode: async (code) => {
+          const unlocked = await verifyCard({ passcode: code });
+          if (!unlocked) return false;
+          applyUnlocked(cardRecord, unlocked);
+          mountCard(cardRecord, { skipEnvelope: true });
+          return true;
+        },
+        ...extra
+      });
+    }
+
     async function boot() {
+      const manageToken = getOwnedManageToken();
       const res = await fetch(`/api/cards/${encodeURIComponent(slug)}${search}`, {
-        cache: "no-store"
+        cache: "no-store",
+        headers: manageToken ? { "X-PM-Manage-Token": manageToken } : {}
       });
       if (res.status === 410) {
         app.innerHTML = `
@@ -115,32 +212,42 @@
         document.title = cardRecord.payload.headline;
       }
 
-      mountBirthdayCard(app, cardRecord, {
-        onVerifyPasscode: async (code) => {
-          const vRes = await fetch(`/api/cards/${encodeURIComponent(slug)}/verify`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ passcode: code })
-          });
-          if (!vRes.ok) return false;
-          const unlocked = await vRes.json();
-          cardRecord.payload = unlocked.payload;
-          cardRecord.voucherClaims = unlocked.voucherClaims || {};
-          cardRecord.passcodeUnlocked = true;
-          mountBirthdayCard(app, cardRecord, {
-            skipEnvelope: true,
-            onUnlockPermanent: unlockPermanentHandler,
-            onClaimGift: claimGiftHandler,
-            onRedeemVoucher: redeemVoucherHandler,
-            onTrackEvent: trackEventHandler
-          });
-          return true;
-        },
-        onUnlockPermanent: unlockPermanentHandler,
-        onClaimGift: claimGiftHandler,
-        onRedeemVoucher: redeemVoucherHandler,
-        onTrackEvent: trackEventHandler
-      });
+      previewMode = Boolean(cardRecord.isOwnerPreview);
+      if (manageToken && !previewMode) forgetOwnedCard(); // stale token (card removed, slug reused)
+
+      // The demo card always starts fresh; everyone else gets their own progress memory
+      progressStore = cardRecord.isDemo ? null : previewMode ? sessionStorage : localStorage;
+      if (progressStore) {
+        const saved = readJson(progressStore, progressKey);
+        if (saved && typeof saved === "object") {
+          progress = {
+            envelopeOpened: Boolean(saved.envelopeOpened),
+            unlocks: saved.unlocks && typeof saved.unlocks === "object" ? saved.unlocks : {},
+            unlockToken: typeof saved.unlockToken === "string" ? saved.unlockToken : null
+          };
+        }
+      }
+
+      if (cardRecord.requiresPasscode) {
+        // The creator never needs the passcode; a returning recipient reuses the token from their last visit
+        const credentials = previewMode
+          ? { manageToken }
+          : progress.unlockToken
+            ? { unlockToken: progress.unlockToken }
+            : null;
+        if (credentials) {
+          const unlocked = await verifyCard(credentials);
+          if (unlocked) {
+            applyUnlocked(cardRecord, unlocked);
+          } else if (!previewMode) {
+            saveProgress({ unlockToken: null }); // passcode was changed: ask again
+          }
+        }
+      }
+
+      const resumed =
+        progress.envelopeOpened && (!cardRecord.requiresPasscode || Boolean(cardRecord.passcodeUnlocked));
+      mountCard(cardRecord, { skipEnvelope: resumed, resumed });
     }
 
     function trackEventHandler(eventType, meta) {
@@ -176,6 +283,11 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({})
       }).catch(() => {});
+    }
+
+    // Creator preview: stamp the voucher on screen only, never on the server
+    async function previewRedeemVoucherHandler() {
+      return { claimedAt: Date.now() };
     }
 
     async function redeemVoucherHandler(voucherIndex) {
