@@ -63,6 +63,38 @@ export const THEMES = {
       vignette: "/assets/themes/cat-atelier/vignette.jpg"
     }
   },
+  "sakura-teahouse": {
+    id: "sakura-teahouse",
+    name: "春櫻和風貓茶屋",
+    subtitle: "柔霧櫻花粉與抹茶草莓蛋糕",
+    badge: "🌸 春櫻貓茶屋",
+    isDark: false,
+    paperBlend: "multiply",
+    colors: {
+      bg: "#FDF6F7",
+      bgSecondary: "#F8EAEE",
+      surface: "#FFFDFD",
+      ink: "#3A282C",
+      muted: "#846870",
+      accent: "#C85A78",
+      accentSoft: "#FADCE4",
+      gold: "#C9966B",
+      border: "#EDD5DC",
+      envelopeBody: "#F7E6EB",
+      envelopeFlap: "#EED5DC",
+      foilStart: "#E8B4BC",
+      foilEnd: "#C4838E"
+    },
+    particles: "sakura-petals",
+    sealPrompt: "輕觸櫻花貓掌封蠟 · 開啟春日茶屋驚喜",
+    easterEggToast: "喵～春櫻滿開，祝最溫柔的壽星生日快樂！🌸🐾",
+    assets: {
+      hero: "/assets/themes/sakura-teahouse/hero.jpg",
+      seal: "/assets/themes/sakura-teahouse/seal.jpg",
+      gift: "/assets/themes/sakura-teahouse/gift.jpg",
+      vignette: "/assets/themes/sakura-teahouse/vignette.jpg"
+    }
+  },
   "moonlit-garden": {
     id: "moonlit-garden",
     name: "月光星夜玻璃花房",

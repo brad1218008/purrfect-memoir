@@ -45,17 +45,30 @@ function startAmbientParticles(canvas, theme) {
   resize();
   window.addEventListener("resize", resize);
 
-  const count = 26;
-  const motes = Array.from({ length: count }, () => ({
-    x: Math.random() * (width || 400),
-    y: Math.random() * (height || 700),
-    r: 2 + Math.random() * 4.5,
-    vx: (Math.random() - 0.5) * 0.35,
-    vy: -0.25 - Math.random() * 0.45,
-    alpha: 0.25 + Math.random() * 0.45,
-    phase: Math.random() * Math.PI * 2,
-    isPaw: theme.particles === "cat-paws" && Math.random() < 0.34
-  }));
+  const isSakura = theme.particles === "sakura-petals";
+  const sakuraPalette = ["#F3A6B8", "#F8C3D0", "#E8879E", "#FADCE4"];
+  const count = isSakura ? 30 : 26;
+  const motes = Array.from({ length: count }, (_, idx) => {
+    const roll = Math.random();
+    const isPetal = isSakura && roll < 0.72;
+    const isPaw =
+      (theme.particles === "cat-paws" && roll < 0.34) ||
+      (isSakura && !isPetal && roll < 0.86);
+    return {
+      x: Math.random() * (width || 400),
+      y: Math.random() * (height || 700),
+      r: isPetal ? 4.2 + Math.random() * 4.6 : 2 + Math.random() * 4.5,
+      vx: isPetal ? (Math.random() - 0.35) * 0.38 : (Math.random() - 0.5) * 0.35,
+      vy: isPetal ? 0.35 + Math.random() * 0.55 : -0.25 - Math.random() * 0.45,
+      alpha: isPetal ? 0.48 + Math.random() * 0.38 : 0.25 + Math.random() * 0.45,
+      phase: Math.random() * Math.PI * 2,
+      angle: Math.random() * Math.PI * 2,
+      spin: (Math.random() - 0.5) * 0.024,
+      color: sakuraPalette[idx % sakuraPalette.length],
+      isPetal,
+      isPaw
+    };
+  });
 
   function drawTinyPaw(x, y, size, color, alpha) {
     ctx.save();
@@ -73,20 +86,47 @@ function startAmbientParticles(canvas, theme) {
     ctx.restore();
   }
 
+  function drawSakuraPetal(x, y, size, angle, tilt, color, alpha) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.scale(1, Math.max(0.38, tilt));
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, size);
+    ctx.bezierCurveTo(-size * 0.92, size * 0.42, -size * 0.96, -size * 0.68, -size * 0.24, -size);
+    ctx.lineTo(0, -size * 0.66);
+    ctx.lineTo(size * 0.24, -size);
+    ctx.bezierCurveTo(size * 0.96, -size * 0.68, size * 0.92, size * 0.42, 0, size);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
   function triggerBurst(cx, cy, particleCount = 34) {
-    const palette = [theme.colors.accent, theme.colors.gold, "#FFD166", "#F4978E"];
+    const palette = isSakura
+      ? ["#E87A96", "#F4A7B9", "#FADCE4", theme.colors.gold]
+      : [theme.colors.accent, theme.colors.gold, "#FFD166", "#F4978E"];
     for (let i = 0; i < particleCount; i++) {
       const angle = (Math.PI * 2 * i) / particleCount + (Math.random() - 0.5) * 0.3;
       const speed = 2.2 + Math.random() * 5.2;
+      const isPetal = isSakura && i % 2 === 0;
+      const isPaw =
+        (theme.particles === "cat-paws" && i % 3 === 0) ||
+        (isSakura && !isPetal && i % 5 === 1);
       bursts.push({
         x: cx,
         y: cy,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed - 1.8,
-        size: 4 + Math.random() * 5,
+        size: isPetal ? 5.5 + Math.random() * 4.5 : 4 + Math.random() * 5,
         alpha: 1,
+        angle: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * 0.09,
         color: palette[i % palette.length],
-        isPaw: theme.particles === "cat-paws" && i % 3 === 0
+        isPetal,
+        isPaw
       });
     }
   }
@@ -95,22 +135,34 @@ function startAmbientParticles(canvas, theme) {
     ctx.clearRect(0, 0, width, height);
 
     for (const m of motes) {
-      m.x += m.vx + Math.sin(m.phase) * 0.2;
+      m.x += m.vx + Math.sin(m.phase) * (m.isPetal ? 0.42 : 0.2);
       m.y += m.vy;
       m.phase += 0.02;
-      if (m.y < -20) {
-        m.y = height + 15;
-        m.x = Math.random() * width;
-      }
-      if (m.isPaw) {
-        drawTinyPaw(m.x, m.y, m.r * 1.7, theme.colors.gold, m.alpha * 0.55);
+      if (m.isPetal) {
+        m.angle += m.spin;
+        if (m.y > height + 20) {
+          m.y = -18;
+          m.x = Math.random() * width;
+        }
+        if (m.x > width + 20) m.x = -15;
+        else if (m.x < -20) m.x = width + 15;
+        const tilt = 0.65 + 0.35 * Math.cos(m.phase * 1.35);
+        drawSakuraPetal(m.x, m.y, m.r * 1.45, m.angle, tilt, m.color, m.alpha);
       } else {
-        ctx.beginPath();
-        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
-        ctx.fillStyle = theme.colors.gold;
-        ctx.globalAlpha = m.alpha * (0.6 + 0.4 * Math.sin(m.phase));
-        ctx.fill();
-        ctx.globalAlpha = 1;
+        if (m.y < -20) {
+          m.y = height + 15;
+          m.x = Math.random() * width;
+        }
+        if (m.isPaw) {
+          drawTinyPaw(m.x, m.y, m.r * 1.7, theme.colors.gold, m.alpha * 0.55);
+        } else {
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+          ctx.fillStyle = theme.colors.gold;
+          ctx.globalAlpha = m.alpha * (0.6 + 0.4 * Math.sin(m.phase));
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
       }
     }
 
@@ -118,13 +170,16 @@ function startAmbientParticles(canvas, theme) {
       const b = bursts[i];
       b.x += b.vx;
       b.y += b.vy;
-      b.vy += 0.12;
+      b.vy += b.isPetal ? 0.08 : 0.12;
       b.alpha -= 0.018;
       if (b.alpha <= 0) {
         bursts.splice(i, 1);
         continue;
       }
-      if (b.isPaw) {
+      if (b.isPetal) {
+        b.angle += b.spin;
+        drawSakuraPetal(b.x, b.y, b.size * 1.25, b.angle, 0.82, b.color, b.alpha);
+      } else if (b.isPaw) {
         drawTinyPaw(b.x, b.y, b.size * 1.4, b.color, b.alpha);
       } else {
         ctx.save();

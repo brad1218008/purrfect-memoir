@@ -1,5 +1,6 @@
 node_modules/
 data/cards.sqlite*
+data/.admin_password
 data/uploads/*
 !data/uploads/.gitkeep
 .DS_Store

@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { createAppServer } from "../server/index.mjs";
 import { generateQrMatrix } from "../server/qrcode.mjs";
 import { PRESET_ROLES, getTodayDateParts, buildPresetPayload } from "../public/js/presets.mjs";
+import { THEMES, getTheme } from "../public/js/themes.mjs";
 
 function invokeHandler(handler, { method = "GET", url = "/", headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
@@ -556,4 +557,50 @@ test("Returning visitors reuse an unlock token, and the creator's own preview is
   });
   assert.equal(recipientView.json().isOwnerPreview, false);
   assert.equal(recipientView.json().viewsCount, 1);
+});
+
+test("Sakura Teahouse theme: assets exist on disk, OG image resolves, and offline capsule embeds all illustrations", async (t) => {
+  const sakura = getTheme("sakura-teahouse");
+  assert.equal(sakura.id, "sakura-teahouse");
+  assert.equal(sakura.particles, "sakura-petals");
+  assert.ok(THEMES["sakura-teahouse"]);
+
+  for (const key of ["hero", "seal", "gift", "vignette"]) {
+    const rel = sakura.assets[key].replace(/^\//, "");
+    const diskPath = path.resolve(process.cwd(), "public", rel);
+    assert.ok(fs.existsSync(diskPath), `Missing asset ${diskPath}`);
+    assert.ok(fs.statSync(diskPath).size > 10_000, `Asset ${diskPath} unexpectedly small`);
+  }
+
+  const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-sakura-test-"));
+  const { handler } = createAppServer({ dataDir: tmpDataDir });
+  t.after(() => {
+    fs.rmSync(tmpDataDir, { recursive: true, force: true });
+  });
+
+  const createRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/cards",
+    headers: { "Content-Type": "application/json" },
+    body: {
+      preferredSlug: "sakura-party",
+      payload: {
+        themeId: "sakura-teahouse",
+        recipientName: "小櫻",
+        headline: "春櫻茶屋生日快樂",
+        letterBody: "願每個春天都有櫻花與小貓陪著妳！"
+      }
+    }
+  });
+  assert.equal(createRes.status, 201);
+  assert.ok(createRes.json().qrSvg.includes("#C85A78"));
+
+  const ogHtml = (await invokeHandler(handler, { url: "/c/sakura-party" })).text();
+  assert.ok(ogHtml.includes("/assets/themes/sakura-teahouse/hero.jpg"));
+
+  const capHtml = (await invokeHandler(handler, { url: "/api/cards/sakura-party/capsule" })).text();
+  assert.ok(capHtml.includes("/assets/themes/sakura-teahouse/hero.jpg"));
+  assert.ok(capHtml.includes("/assets/themes/sakura-teahouse/seal.jpg"));
+  assert.ok(capHtml.includes("/assets/themes/sakura-teahouse/gift.jpg"));
+  assert.ok(capHtml.includes("/assets/themes/sakura-teahouse/vignette.jpg"));
 });

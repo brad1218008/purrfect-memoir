@@ -169,7 +169,7 @@ export const PRESET_ROLES = [
     id: "friend",
     label: "朋友",
     icon: "🥂",
-    themeId: "cat-atelier",
+    themeId: "sakura-teahouse",
     musicStyle: "music-box",
     recipientName: "最罩的好朋友",
     senderName: "永遠挺你的好友",
@@ -192,7 +192,7 @@ export const PRESET_ROLES = [
       { icon: "✈️", title: "說走就走小旅行召集券", note: "隨時揪團出發放鬆" }
     ],
     demoPhotos: [
-      { url: "/assets/themes/cat-atelier/hero.jpg", caption: "祝最罩的壽星生日大快樂 🎉" },
+      { url: "/assets/themes/sakura-teahouse/hero.jpg", caption: "祝最罩的壽星生日大快樂 🌸🎉" },
       { url: "/assets/themes/moonlit-garden/hero.jpg", caption: "願你所有願望都閃閃發光 ✨" },
       { url: "/assets/themes/champagne-film/hero.jpg", caption: "為我們的神仙友情乾杯 🥂" }
     ],
