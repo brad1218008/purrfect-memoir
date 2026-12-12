@@ -742,6 +742,7 @@ function rememberOwnedCard(slug, manageToken) {
 }
 
 function showPublishModal(result) {
+  document.dispatchEvent?.(new Event('brad:finish'));
   rememberOwnedCard(result.slug, result.manageToken);
   const modal = document.getElementById("publishModal");
   const content = document.getElementById("publishModalContent");
