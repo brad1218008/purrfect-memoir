@@ -43,6 +43,53 @@ const MIME_TYPES = {
   ".ico": "image/x-icon"
 };
 
+// Crawler-facing files. Only the studio home and the public demo card are listed;
+// personal cards (/c/:slug) are reachable by link only and answer with noindex.
+function publicTextFile(pathname, origin) {
+  if (pathname === "/robots.txt") {
+    return ["text/plain; charset=utf-8", `User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /media/
+
+Sitemap: ${origin}/sitemap.xml
+`];
+  }
+  if (pathname === "/sitemap.xml") {
+    return ["application/xml; charset=utf-8", `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>${origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
+  <url><loc>${origin}/c/demo</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+</urlset>
+`];
+  }
+  if (pathname === "/llms.txt") {
+    return ["text/plain; charset=utf-8", `# 拾光貓語 Purrfect Memoir
+
+> 免費的線上生日卡片製作工具。選手繪主題，放進照片、短片、一封信和驚喜禮物，產生連結與 QR Code 傳給壽星；收卡人點開封蠟後依序吹蠟燭、翻相冊、讀信、拆禮物。免註冊、免安裝。
+
+## 重點
+
+- 內容：五種手繪主題、兩首背景配樂（可靜音）、最多 12 張照片、一段祝福短片、一封信與 P.S.、主禮物（連點拆禮盒或金箔刮刮樂）、心意兌換券。
+- 分享：產生連結與 QR Code，可傳 LINE、iMessage 或印在實體卡片上；可設定開信密碼。
+- 保存：連結預設保留 30 天，到期清除照片與影片。永久收藏有三種方式：下載單一 HTML 離線時光膠囊、存成 1080×1920 紀念海報、設定永久保存密語讓連結不過期。
+- 隱私：個人卡片只有持有連結的人能開啟，不提供搜尋引擎收錄；公開的只有示範卡。
+- 費用：免費。語言：繁體中文（台灣）。
+
+## 頁面
+
+- [卡片製作工坊](${origin}/): 六步驟製卡、保存方式、常見問題
+- [示範卡](${origin}/c/demo): 完整體驗開信、吹蠟燭、相冊、信件與拆禮物
+
+## 作者
+
+- [Brad 又做了個東西](https://portaly.cc/bradmakeitagain): 作者的作品總覽
+`];
+  }
+  return null;
+}
+
 const ALLOWED_MEDIA_EXTS = new Set([
   ".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif",
   ".mp4", ".m4v", ".mov", ".webm"
@@ -812,8 +859,11 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
         const slug = decodeURIComponent(pathname.slice("/c/".length).split("/")[0] || "");
         const template = fs.readFileSync(path.join(PUBLIC_DIR, "card.html"), "utf8");
 
-        let ogTitle = "拾光貓語 · 專屬生日驚喜卡片";
-        let ogDesc = "有一份專屬的溫暖生日祝福與驚喜禮物，點擊封蠟開啟 ✨";
+        const isDemo = isDemoSlug(slug);
+        let ogTitle = isDemo ? "生日卡片示範｜拾光貓語 Purrfect Memoir" : "拾光貓語 · 專屬生日驚喜卡片";
+        let ogDesc = isDemo
+          ? "拾光貓語的示範生日卡：點開封蠟，體驗吹蠟燭、拍立得相冊、手寫信與拆禮物互動。免費製作自己的卡片。"
+          : "有一份專屬的溫暖生日祝福與驚喜禮物，點擊封蠟開啟 ✨";
         let ogImage = `${origin}/assets/themes/cat-atelier/hero.jpg`;
 
         if (!isDemoSlug(slug)) {
@@ -831,11 +881,14 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
           .replaceAll("__OG_TITLE__", escapeAttr(ogTitle))
           .replaceAll("__OG_DESC__", escapeAttr(ogDesc))
           .replaceAll("__OG_IMAGE__", escapeAttr(ogImage))
+          .replaceAll("__ROBOTS__", isDemo ? "index,follow,max-image-preview:large" : "noindex")
+          .replaceAll("__CANONICAL__", isDemo ? `\n  <link rel="canonical" href="${escapeAttr(origin)}/c/demo" />` : "")
           .replaceAll("__ASSET_VER__", ASSET_VERSION);
 
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store, no-cache, must-revalidate"
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+          ...(isDemo ? {} : { "X-Robots-Tag": "noindex" })
         });
         res.end(html);
         return;
@@ -855,6 +908,12 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
       }
 
       if (req.method === "GET") {
+        const textFile = publicTextFile(pathname, origin);
+        if (textFile) {
+          res.writeHead(200, { "Content-Type": textFile[0], "Cache-Control": "public, max-age=3600" });
+          res.end(textFile[1]);
+          return;
+        }
         if (pathname === "/") {
           logVisitorEvent("studio_visit");
         }
@@ -864,10 +923,15 @@ export function createAppServer({ dataDir = DATA_DIR, env = process.env, nextclo
         if (fullPath.startsWith(PUBLIC_DIR) && fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
           const ext = path.extname(fullPath).toLowerCase();
           if (ext === ".html") {
-            const html = fs.readFileSync(fullPath, "utf8").replaceAll("__ASSET_VER__", ASSET_VERSION);
+            const html = fs
+              .readFileSync(fullPath, "utf8")
+              .replaceAll("__ASSET_VER__", ASSET_VERSION)
+              .replaceAll("__ORIGIN__", escapeAttr(origin));
             res.writeHead(200, {
               "Content-Type": "text/html; charset=utf-8",
-              "Cache-Control": "no-store, no-cache, must-revalidate"
+              "Cache-Control": "no-store, no-cache, must-revalidate",
+              // Raw templates (/card.html, /admin.html, /index.html) are not pages in their own right.
+              ...(pathname === "/" ? {} : { "X-Robots-Tag": "noindex" })
             });
             res.end(html);
             return;

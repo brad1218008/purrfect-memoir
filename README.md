@@ -84,3 +84,10 @@ cloudflared tunnel --url http://localhost:3210
 
 - `server/`：Node 22 HTTP 伺服器、SQLite 30 天到期管理、HTTP 206 影片串流、零相依 SVG QR Code 產生器、單檔時光膠囊編譯器。
 - `public/`：卡片製作工坊 (`index.html`, `js/studio.mjs`)、動畫卡片渲染引擎 (`js/card-engine.mjs`, `js/audio-box.mjs`, `js/poster-export.mjs`) 與三大主題手繪插畫素材 (`assets/themes/`)。
+
+## 🔎 搜尋與 AI 收錄
+
+- 公開頁：製作工坊 `/` 與示範卡 `/c/demo`。首頁含介紹、保存方式、範例、FAQ、canonical、Open Graph 與 JSON-LD；FAQ 結構化資料必須和頁面上的問答逐字一致，測試會檢查。
+- `/robots.txt`、`/sitemap.xml`、`/llms.txt` 由 `server/index.mjs` 產生，網址來源為 `PUBLIC_BASE_URL`。
+- 私人路由：個人卡片 `/c/:slug`、`/admin` 與直接開啟的範本檔回傳 `X-Robots-Tag: noindex`，不列入 sitemap。
+- 修改照片張數、保留天數或收藏方式時，同步更新首頁說明、FAQ、JSON-LD 與 `llms.txt`。

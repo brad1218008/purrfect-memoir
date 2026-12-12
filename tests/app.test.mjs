@@ -182,6 +182,38 @@ test("Full lifecycle: upload photo & video, publish 30-day card, HTTP 206 video 
   assert.equal(ogRes.status, 200);
   assert.ok(ogRes.text().includes("祝最愛的老婆生日快樂"));
 
+  // 6b. Search visibility: the studio and demo card are public, personal cards are link-only
+  assert.equal(ogRes.headers["x-robots-tag"], "noindex");
+  assert.match(ogRes.text(), /<meta name="robots" content="noindex" \/>/);
+  assert.doesNotMatch(ogRes.text(), /rel="canonical"|__[A-Z_]+__/);
+
+  const seoDemoRes = await invokeHandler(handler, { url: "/c/demo" });
+  assert.equal(seoDemoRes.status, 200);
+  assert.equal(seoDemoRes.headers["x-robots-tag"], undefined);
+  assert.match(seoDemoRes.text(), /<meta name="robots" content="index,follow/);
+  assert.match(seoDemoRes.text(), /<link rel="canonical" href="http:\/\/localhost:3210\/c\/demo" \/>/);
+
+  const seoHomeRes = await invokeHandler(handler, { url: "/" });
+  assert.equal(seoHomeRes.status, 200);
+  assert.equal(seoHomeRes.headers["x-robots-tag"], undefined);
+  const seoHomeHtml = seoHomeRes.text();
+  assert.match(seoHomeHtml, /<link rel="canonical" href="http:\/\/localhost:3210\/" \/>/);
+  assert.match(seoHomeHtml, /<meta name="description" content="[^"]{40,}" \/>/);
+  assert.match(seoHomeHtml, /href="\/c\/demo"/);
+  assert.doesNotMatch(seoHomeHtml, /__ORIGIN__/);
+  const seoLd = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(seoHomeHtml)[1]);
+  assert.ok(seoLd["@graph"].some((node) => node["@type"] === "WebApplication"));
+  for (const item of seoLd["@graph"].find((node) => node["@type"] === "FAQPage").mainEntity) {
+    assert.ok(seoHomeHtml.includes(`<summary>${item.name}</summary><p>${item.acceptedAnswer.text}</p>`), item.name);
+  }
+
+  assert.equal((await invokeHandler(handler, { url: "/card.html" })).headers["x-robots-tag"], "noindex");
+  assert.match((await invokeHandler(handler, { url: "/robots.txt" })).text(), /Sitemap: http:\/\/localhost:3210\/sitemap\.xml/);
+  const seoSitemap = (await invokeHandler(handler, { url: "/sitemap.xml" })).text();
+  assert.match(seoSitemap, /<loc>http:\/\/localhost:3210\/c\/demo<\/loc>/);
+  assert.doesNotMatch(seoSitemap, /test-card-love/);
+  assert.match((await invokeHandler(handler, { url: "/llms.txt" })).text(), /30 天/);
+
   // 7. Unlock Permanent Seal via foreverCode
   const permRes = await invokeHandler(handler, {
     method: "POST",
