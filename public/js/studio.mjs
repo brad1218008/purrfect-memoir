@@ -795,6 +795,7 @@ function showPublishModal(result) {
       <button type="button" id="closePublishModalBtn" class="st-btn" style="margin-top:8px;width:100%;border:none;background:transparent;color:var(--st-muted);padding:6px;">
         返回繼續編輯
       </button>
+      <a href="https://portaly.cc/bradmakeitagain/support" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;width:fit-content;min-height:44px;margin:4px auto 0;font-size:13px;font-weight:400;color:var(--st-muted);text-underline-offset:3px">☕ 請 Brad 喝杯咖啡</a>
     </div>
   `;
 
